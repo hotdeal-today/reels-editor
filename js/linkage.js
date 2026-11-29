@@ -17,8 +17,17 @@ export const snapSec = R.snapSec;
 export const sortedSegments = R.sortedSegments;
 export const segById = R.segById;
 export const segIndex = R.segIndex;
-export const setClipDuration = R.setClipDuration;
 export const growClipTo = R.growClipTo;
+
+/**
+ * 컷 길이 변경 — 자막이 컷과 1:1로 붙어 있으면 자막·나레이션도 같은 초로 따라갑니다.
+ * (타임라인에서 컷 오른쪽 끝을 끌면 뒤 자막 블록들이 함께 밀리는 이유)
+ */
+export function setClipDuration(clip, seconds, opts = {}) {
+  const ok = R.setClipDuration(clip, seconds, opts);
+  if (ok) realignSegmentsToCuts();
+  return ok;
+}
 
 /** 자막·나레이션 1:1 연동이 켜져 있는지 (기본 ON) */
 export function narrLinked() {
