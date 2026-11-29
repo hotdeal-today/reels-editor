@@ -36,9 +36,10 @@ export function defaultStyle(key) {
 
 // ── 우측 상단 광고 고지 (v15) ───────────────────────────
 //  · 제휴·광고 콘텐츠에 필요한 '광고' 표기를 미리보기·MP4에 똑같이 그립니다.
+//  · 기본은 꺼짐 — 정보성 글에 '광고'가 붙지 않게. 제품 정보로 릴스를 자동 만들면 자동으로 켜집니다.
 //  · mx = 오른쪽 여백(px), my = 위 여백(px), 1080×1920 기준 · start/end = 표시 구간(초, end 0 = 끝까지)
 export const AD_DEFAULT = {
-  on: true,
+  on: false,
   text: '광고',
   size: 30,
   opacity: 88,

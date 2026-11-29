@@ -1355,6 +1355,8 @@ async function oneClickReel() {
     });
     if (!res.lines || !res.lines.length) { prodStatus(res.siteNotice || '자막을 만들지 못했습니다.', 'err'); return; }
     applyCaptions(res.lines, { title: res.title, badge: res.badge });
+    // 제품 정보로 만든 릴스는 광고(제휴) 콘텐츠 — 우측 상단 고지를 기본으로 켝니다(2번 탭에서 문구·끄기 조절).
+    if (p.ad) p.ad.on = true;
     renderProdLines(res.lines);
     // 4) 디자인
     try { applyDesignSet(loadAiSettings().design || 'neon'); } catch (e) { console.warn(e); }
@@ -1449,6 +1451,7 @@ async function makeProductCaptions() {
       return;
     }
     const n = applyCaptions(res.lines, { title: res.title, badge: res.badge });
+    if (p.ad) p.ad.on = true;   // 제품 정보로 만든 릴스 — 광고 고지 기본 켜기
     renderProdLines(res.lines);
     emit('project', { panels: ['clips', 'text', 'audio'], select: false });
     const via = { gemini: 'Gemini', 'local+site': '사이트 본문', local: '메모' }[res.via] || res.via;
