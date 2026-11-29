@@ -13,6 +13,7 @@ import {
 import { buildPlanFromCuts, matchClipsToImages, cutContextBlock, buildHookBeats } from './reelscopy.js';
 import { loadBlogStore } from './blog.js';
 import { uid, clamp, round } from './util.js';
+import { autoAssignMotions, isTransition } from './fx.js';
 import {
   AI_SETTINGS_KEY, DEFAULT_AI_SETTINGS, loadAiSettings, saveAiSettings, maskKey,
   TEXT_MODEL_CANDIDATES, TTS_MODEL_CANDIDATES, VOICES, API_BASE, apiMessage, listModels, pickModels,
@@ -283,7 +284,7 @@ export function buildPrompt(topic, tempo, opts = {}) {
     '- 화면에서 확인되는 사실(가격·기종·색·개수·거리)만 쓴다. 프레임에서 확인되지 않은 수치·효능은 쓰지 않는다.',
     '- 가격은 70~80% 지점에서 한 번만, "~만 원대" "~부터"로 반올림한다. 컷마다 가격·스펙을 라벨처럼 나열하지 않는다.',
     '- 마지막 1~2컷에 CTA 하나(꼭 저장해두세요 / 댓글에 \'정보\' 남겨주시면 보내드릴게요). 그 앞에 손해 방지 한 줄.',
-    '- motion: 사진에는 zoomIn/zoomOut을 번갈아, 영상에는 none을 권장.',
+    '- motion: (선택) 사진 모션 zoomIn | zoomOut | panLR | panRL | tiltTB | tiltBT 중 하나. 비워 두면 인접 컷이 같은 방향이 되지 않게 자동 교차합니다. 영상에는 none.',
     '- sfx: 최대 5개. 첫 등장 jjan, 화면 전환 swish, 핵심 강조 pop/ddingdong 중에서 at(초)과 함께 제안.',
     '- design: 흰 글씨+검정 외곽선 레퍼런스 톤은 ref, 밝고 정보성 글은 neon, 깔끔한 제품컷은 clean, 임팩트가 필요하면 bold.',
     '',
@@ -549,8 +550,6 @@ export function applyDesignSet(setId) {
 }
 
 // ── 컷 길이·모션·전환·효과음 자동 배치 ─────────────────
-const MOTION_CYCLE = ['zoomIn', 'zoomOut', 'panLR', 'zoomIn', 'panRL', 'zoomOut'];
-
 export function autoLayout(opts = {}) {
   const p = state.project;
   const clips = p.clips || [];
@@ -569,9 +568,11 @@ export function autoLayout(opts = {}) {
       c.trimOut = clamp(out, c.trimIn + 0.3, src);
       c.muted = false;
     }
-    c.motion = c.motion && c.motion !== 'none' && !opts.forceMotion ? c.motion : MOTION_CYCLE[i % MOTION_CYCLE.length];
-    c.transition = i === 0 ? 'cut' : 'fade';
+    // v13 — 컷 전환은 기본 크로스 페이드(0.3초). 첫 컷은 앞이 없어 그대로 컷.
+    if (!isTransition(c.transition) || c.transition === 'cut') c.transition = i === 0 ? 'cut' : 'fade';
   });
+  // 사진 컷 모션은 인접 컷과 같은 방향이 되지 않게 자동 교차 배정(◆ 키프레임·영상은 그대로)
+  autoAssignMotions(clips, { force: !!opts.forceMotion });
 
   const dur = totalDuration();
   const tempo = s.tempo || 'steady';
@@ -806,16 +807,16 @@ export function applyPlan(plan, opts = {}) {
     segs.forEach((sg, i) => {
       const src = list[i] || {};
       const clip = clips[i];
-      if (src.motion) clip.motion = src.motion;
-      else if (!clip.motion || clip.motion === 'none') clip.motion = MOTION_CYCLE[i % MOTION_CYCLE.length];
-      clip.transition = i === 0 ? 'cut' : 'fade';
+      if (src.motion && !(clip.kf && clip.kf.on)) { clip.motion = src.motion; clip.motionSet = true; }
+      if (i > 0 && (!isTransition(clip.transition) || clip.transition === 'cut')) clip.transition = 'fade';
     });
   } else {
     clips.forEach((c, i) => {
-      if (!c.motion || c.motion === 'none') c.motion = MOTION_CYCLE[i % MOTION_CYCLE.length];
-      c.transition = i === 0 ? 'cut' : 'fade';
+      if (i > 0 && (!isTransition(c.transition) || c.transition === 'cut')) c.transition = 'fade';
     });
   }
+  // 어느 쪽이든 인접 컷이 같은 방향이 되지 않게 한 번 더 맞춥니다.
+  autoAssignMotions(clips);
 
   // 5) 효과음
   if (plan.sfx && plan.sfx.length) {

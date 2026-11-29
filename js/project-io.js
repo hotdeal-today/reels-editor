@@ -1,7 +1,8 @@
 // project-io.js — 프로젝트 .json 내보내기 / 불러오기 (미디어 파일은 포함하지 않음)
-import { state, defaultProject, defaultStyle, getAsset, persist, mixDirty } from './state.js';
+import { state, defaultProject, defaultStyle, getAsset, persist, mixDirty, migrateFx } from './state.js';
 import { uid, clamp } from './util.js';
 import { SFX_DEFS } from './audio.js';
+import { isMotion, isTransition, isTextAnim } from './fx.js';
 
 export const PROJECT_FILE_KIND = 'reels-studio-project';
 
@@ -67,6 +68,9 @@ export function loadProjectJson(text) {
     segments: [],
     updatedAt: Date.now(),
   };
+  for (const k of ['title', 'badge', 'subtitle']) {
+    if (!isTextAnim(next.texts[k].anim)) next.texts[k].anim = 'rise';
+  }
   next.audio.voice = Array.isArray(next.audio.voice) ? next.audio.voice : [];
   next.audio.sfx = Array.isArray(next.audio.sfx) ? next.audio.sfx : [];
   next.audio.customSfx = Array.isArray(next.audio.customSfx) ? next.audio.customSfx : [];
@@ -86,8 +90,9 @@ export function loadProjectJson(text) {
       trimOut: c.trimOut == null ? undefined : Math.max(0, Number(c.trimOut)),
       speed: clamp(Number(c.speed) || 1, 0.25, 4),
       volume: clamp(Number(c.volume ?? 100), 0, 100),
-      motion: c.motion || 'none',
-      transition: c.transition === 'fade' ? 'fade' : 'cut',
+      motion: isMotion(c.motion) ? c.motion : 'none',
+      motionSet: !!c.motionSet,
+      transition: isTransition(c.transition) ? c.transition : 'cut',
       fit: c.fit === 'fit' ? 'fit' : 'fill',
       fitSet: !!c.fitSet,
       adjust: { brightness: 0, contrast: 0, saturate: 0, ...(c.adjust || {}) },
@@ -134,6 +139,7 @@ export function loadProjectJson(text) {
   next.segments.sort((a, b) => a.start - b.start);
 
   state.project = next;
+  if ((Number(raw.fxVersion) || 0) < 13) migrateFx(next);
   state.time = 0;
   state.sel = { clip: 0, text: 'title', segment: next.segments[0].id, sfx: null };
   mixDirty();

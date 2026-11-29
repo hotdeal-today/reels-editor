@@ -1,5 +1,5 @@
 // media.js — 파일 가져오기 · 썸네일 · 비디오/이미지/오디오 디코딩
-import { addAssetRecord, getAsset, persistAsset, removeAsset } from './state.js';
+import { addAssetRecord, getAsset, persistAsset, removeAsset, state } from './state.js';
 import { uid, isVideoFile, isImageFile, isAudioFile } from './util.js';
 
 const videoEls = new Map();
@@ -119,7 +119,7 @@ export function makeClip(rec) {
     return {
       id: uid('clip'), kind: 'image', assetId: rec.id, name: rec.name,
       duration: 3, trimIn: 0, trimOut: 3, speed: 1, volume: 100, muted: true,
-      motion: 'none', transition: 'cut', fit: autoFitFor(rec.width, rec.height), fitSet: false,
+      motion: 'none', transition: 'fade', fit: autoFitFor(rec.width, rec.height), fitSet: false,
       adjust: { brightness: 0, contrast: 0, saturate: 0 },
       zoom: 100, offsetX: 0, offsetY: 0,
     };
@@ -128,7 +128,7 @@ export function makeClip(rec) {
     id: uid('clip'), kind: 'video', assetId: rec.id, name: rec.name,
     duration: rec.duration, srcDuration: rec.duration,
     trimIn: 0, trimOut: rec.duration, speed: 1, volume: 100, muted: false,
-    motion: 'none', transition: 'cut', fit: 'fill',
+    motion: 'none', transition: 'fade', fit: 'fill',
     adjust: { brightness: 0, contrast: 0, saturate: 0 },
     zoom: 100, offsetX: 0, offsetY: 0,
   };
@@ -165,6 +165,18 @@ export function imageFor(assetId) {
   img.src = asset.url;
   imageEls.set(assetId, img);
   return img;
+}
+
+/**
+ * 모든 사진 클립의 이미지를 미리 읽어 둡니다.
+ * 재생·MP4 내보내기가 다음 컷으로 넘어갈 때 '불러오는 중' 자리표시자가 잠깐 비치지 않게.
+ */
+export function preloadClips() {
+  const p = state && state.project;
+  if (!p) return;
+  for (const c of p.clips || []) {
+    if (c && c.kind === 'image') imageFor(c.assetId);
+  }
 }
 
 export function forgetAsset(assetId) {

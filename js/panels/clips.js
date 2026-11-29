@@ -6,6 +6,11 @@ import { seek, requestRender } from '../player.js';
 import { forgetAsset, isAssetUsed } from '../assets.js';
 import { setMosaicGuide, getMosaicGuide } from '../render.js';
 import { ensureSubtitleBeats } from '../ai.js';
+import { syncNarrationToSegments } from '../narration.js';
+import {
+  MOTIONS, MOTION_SHORT, TRANSITIONS, GRADES, TEXT_ANIMS,
+  autoAssignMotions, transitionDur, textAnimOf,
+} from '../fx.js';
 
 let pane = null;
 let listEl = null;
@@ -69,6 +74,18 @@ export function initClipsPanel(el) {
     </div>
 
     <div class="sec">
+      <div class="sec-head">🎬 영상미 <span class="count">모션 · 전환 · 색감</span></div>
+      <div id="fxBox"></div>
+    </div>
+
+    <div class="sec">
+      <div class="sec-head">▦ 장면 표 <span class="count" id="sceneCount">0컷</span><span class="grow"></span>
+        <button class="btn tiny" id="sceneTgl" type="button">펼치기</button>
+      </div>
+      <div id="sceneTable" class="hidden"></div>
+    </div>
+
+    <div class="sec">
       <div class="sec-head">▦ 자막 가림 <span class="count">희뿌연 블러 · 모자이크</span></div>
       <div id="mosaicBox"></div>
     </div>
@@ -117,6 +134,20 @@ export function initClipsPanel(el) {
   mosaicBox.addEventListener('input', onMosaicInput);
   mosaicBox.addEventListener('change', onMosaicInput);
   mosaicBox.addEventListener('click', onMosaicClick);
+  const fxBox = $('#fxBox', pane);
+  fxBox.addEventListener('click', onFxClick);
+  fxBox.addEventListener('input', onFxInput);
+  fxBox.addEventListener('change', onFxInput);
+  const sceneBox = $('#sceneTable', pane);
+  sceneBox.addEventListener('click', onSceneClick);
+  sceneBox.addEventListener('input', onSceneInput);
+  sceneBox.addEventListener('change', onSceneChange);
+  $('#sceneTgl', pane).addEventListener('click', () => {
+    const box = $('#sceneTable', pane);
+    const open = box.classList.toggle('hidden') === false;
+    $('#sceneTgl', pane).textContent = open ? '접기' : '펼치기';
+    if (open) renderSceneTable();
+  });
   listEl.addEventListener('click', onListClick);
   listEl.addEventListener('dragstart', onDragStart);
   listEl.addEventListener('dragover', onDragOver);
@@ -127,6 +158,8 @@ export function initClipsPanel(el) {
   renderList();
   renderDetail();
   renderMosaic();
+  renderFx();
+  renderSceneTable();
 }
 
 // ── 자막 모자이크 ─────────────────────────────────────
@@ -269,6 +302,237 @@ function onMosaicClick(e) {
   }
 }
 
+// ── 🎬 영상미: 모션 · 전환 · 색감 · 글자 등장 ───────────
+function photos() { return (state.project.clips || []).filter((c) => c && c.kind === 'image'); }
+
+function commonTransition() {
+  const list = (state.project.clips || []).filter((c, i) => i > 0 && c);
+  if (!list.length) return 'fade';
+  const ids = new Set(list.map((c) => c.transition || 'cut'));
+  return ids.size === 1 ? [...ids][0] : '';
+}
+
+function commonAnim() {
+  const a = ['title', 'badge', 'subtitle'].map((k) => textAnimOf(state.project, k));
+  return a.every((x) => x === a[0]) ? a[0] : '';
+}
+
+function renderFx() {
+  const box = $('#fxBox', pane);
+  if (!box) return;
+  const p = state.project;
+  if (!p.clips.length) {
+    box.innerHTML = `<div class="card" style="color:var(--muted);font-size:11px">사진·영상을 넣으면 모션·전환·색감을 한 번에 맞출 수 있습니다.</div>`;
+    return;
+  }
+  const grade = p.grade || 'original';
+  const td = transitionDur(p);
+  const tr = commonTransition();
+  const anim = commonAnim();
+  const nPhoto = photos().length;
+  const btn = (cls, attrs, label) => `<button class="btn tiny ${cls}" type="button" ${attrs}>${label}</button>`;
+  box.innerHTML = `
+    <div class="card">
+      <div class="row" style="gap:8px">
+        <label style="flex:0 0 auto">사진 모션</label>
+        <span class="grow"></span>
+        ${btn('primary', 'data-fxact="autoMotion"', '🎲 자동 교차')}
+      </div>
+      <div class="fx-grid">
+        ${MOTIONS.map((m) => btn('ghost', `data-fxact="motionAll" data-motion="${m.id}"`, m.short)).join('')}
+      </div>
+      <div class="sec-note" style="margin:7px 0 0">사진 컷 <b>${nPhoto}개</b>에 모두 적용됩니다. <b>자동 교차</b>는 이웃한 컷이 같은 방향이 되지 않게 줌인·패닝·틸트를 번갈아 배정합니다. ◆ 키프레임이 켜진 컷·영상 클립은 그대로 둡니다.</div>
+
+      <div class="row" style="margin-top:12px"><label style="flex:0 0 auto">컷 전환</label><span class="grow"></span><span class="val" style="min-width:0">${tr ? '' : '컷마다 다름'}</span></div>
+      <div class="fx-grid">
+        ${TRANSITIONS.map((t) => btn(t.id === tr ? 'primary' : 'ghost', `data-fxact="transAll" data-trans="${t.id}"`, t.id === 'cut' ? '없음' : t.label.replace('부드러운 ', ''))).join('')}
+      </div>
+      <div class="row" style="margin-top:8px">
+        <label>전환 길이</label>
+        <input type="range" class="grow" data-fx="tdur" min="0.2" max="0.4" step="0.05" value="${td}">
+        <span class="val" data-fxval="tdur">${td.toFixed(2)}초</span>
+      </div>
+
+      <div class="row" style="margin-top:12px"><label style="flex:0 0 auto">색감</label><span class="grow"></span></div>
+      <div class="fx-grid">
+        ${GRADES.map((g) => btn(g.id === grade ? 'primary' : 'ghost', `data-fxact="grade" data-grade="${g.id}"`, g.label)).join('')}
+      </div>
+
+      <div class="row" style="margin-top:12px">
+        <label>글자 등장</label>
+        <select class="grow" data-fx="tanim">
+          ${anim ? '' : '<option value="" selected>컷마다 다름</option>'}
+          ${TEXT_ANIMS.map((a) => `<option value="${a.id}"${anim === a.id ? ' selected' : ''}>${a.label}</option>`).join('')}
+        </select>
+      </div>
+      <div class="sec-note" style="margin:6px 0 0">제목·배지·자막이 컷마다 화면에 나타나는 방식입니다(기본: 부드럽게 떠오르기). 2번 제목·자막 탭에서 세 곳을 따로 바꿀 수도 있습니다.</div>
+    </div>`;
+}
+
+function afterFxChange(msg) {
+  mixDirty();
+  persist();
+  emit('project', { panels: ['clips'], select: false });
+  renderFx();
+  renderSceneTable();
+  requestRender();
+  if (msg) emit('toast', { msg, type: 'ok' });
+}
+
+function onFxClick(e) {
+  const b = e.target.closest('[data-fxact]');
+  if (!b) return;
+  const act = b.dataset.fxact;
+  const p = state.project;
+  if (act === 'autoMotion') {
+    const n = autoAssignMotions(p.clips, { force: true });
+    afterFxChange(n ? `사진 ${photos().length}컷에 모션을 자동 교차로 배정했습니다${n ? ` (${n}컷 변경)` : ''}.` : '이미 모션이 골고루 배정되어 있습니다.');
+    renderList();
+    renderDetail();
+    return;
+  }
+  if (act === 'motionAll') {
+    const m = b.dataset.motion;
+    let n = 0;
+    p.clips.forEach((c, i) => {
+      if (!c || c.kind !== 'image') return;
+      if (c.kf && c.kf.on) return;
+      c.motion = m;
+      c.motionSet = true;
+      n++;
+    });
+    afterFxChange(m === 'none' ? `사진 ${n}컷 모션을 정지로 바꿨습니다.` : `사진 ${n}컷에 '${MOTION_SHORT[m] || m}' 모션을 적용했습니다.`);
+    renderList();
+    renderDetail();
+    return;
+  }
+  if (act === 'transAll') {
+    const t = b.dataset.trans;
+    p.clips.forEach((c, i) => { if (c && i > 0) c.transition = t; });
+    const label = t === 'cut' ? '없음(바로 컷)' : (TRANSITIONS.find((x) => x.id === t) || {}).label || t;
+    afterFxChange(`모든 컷 전환을 '${label}'로 맞췄습니다.`);
+    renderDetail();
+    return;
+  }
+  if (act === 'grade') {
+    p.grade = b.dataset.grade;
+    const label = (GRADES.find((g) => g.id === p.grade) || {}).label || p.grade;
+    afterFxChange(`색감을 '${label}'로 바꿨습니다 — 미리보기와 MP4에 똑같이 적용됩니다.`);
+  }
+}
+
+function onFxInput(e) {
+  const t = e.target;
+  const p = state.project;
+  if (t.dataset.fx === 'tdur') {
+    p.transitionDur = clamp(Math.round(Number(t.value) * 20) / 20, 0.2, 0.4);
+    const label = pane.querySelector('[data-fxval="tdur"]');
+    if (label) label.textContent = `${p.transitionDur.toFixed(2)}초`;
+    mixDirty();
+    persist();
+    requestRender();
+    return;
+  }
+  if (t.dataset.fx === 'tanim' && t.value) {
+    for (const k of ['title', 'badge', 'subtitle']) p.texts[k].anim = t.value;
+    afterFxChange(`글자 등장을 '${(TEXT_ANIMS.find((a) => a.id === t.value) || {}).label}'로 바꿨습니다.`);
+  }
+}
+
+// ── ▦ 장면 표 (초 · 자막 · 모션) ─────────────────────
+function segmentAt(t) {
+  const segs = state.project.segments || [];
+  return segs.find((s) => t >= s.start - 0.0001 && t < s.end - 0.0001) || null;
+}
+
+function sceneRows() {
+  const rows = [];
+  let start = 0;
+  (state.project.clips || []).forEach((c, i) => {
+    const d = clipDur(c);
+    rows.push({ i, c, start, d, seg: segmentAt(start) });
+    start += d;
+  });
+  return rows;
+}
+
+function renderSceneTable() {
+  const box = $('#sceneTable', pane);
+  if (!box) return;
+  const rows = sceneRows();
+  const count = $('#sceneCount', pane);
+  if (count) count.textContent = `${rows.length}컷 · ${totalDuration().toFixed(1)}초`;
+  if (box.classList.contains('hidden')) return;
+  if (!rows.length) {
+    box.innerHTML = '<div class="sec-note" style="margin:0">클립을 넣으면 컷별 시작 초·자막·모션이 한 표에 보입니다.</div>';
+    return;
+  }
+  box.innerHTML = `<div class="scene-wrap"><table class="scene-tbl">
+    <thead><tr><th>#</th><th>시작</th><th>길이</th><th>자막</th><th>모션</th></tr></thead>
+    <tbody>${rows.map((r) => {
+      const line = r.seg ? String(r.seg.subtitle || '') : '';
+      const kfOn = r.c.kind === 'image' && kfOf(r.c).on;
+      return `<tr data-scene="${r.i}" class="${state.sel.clip === r.i ? 'sel' : ''}">
+        <td class="n"><b>${r.i + 1}</b><span class="kind">${r.c.kind === 'video' ? '영상' : '사진'}</span></td>
+        <td class="t">${r.start.toFixed(1)}s</td>
+        <td class="t">${r.d.toFixed(1)}s</td>
+        <td class="sub">${r.seg
+          ? `<input type="text" data-scenesub="${r.seg.id}" value="${escapeHtml(line)}" placeholder="자막 없음">`
+          : '<span class="none">자막 구간 없음</span>'}</td>
+        <td class="mo">${r.c.kind === 'video'
+          ? '<span class="none">원본</span>'
+          : kfOn
+            ? '<span class="none">◆키프레임</span>'
+            : `<select data-scenemotion="${r.i}">${MOTIONS.map((m) => `<option value="${m.id}"${r.c.motion === m.id ? ' selected' : ''}>${m.short}</option>`).join('')}</select>`}</td>
+      </tr>`;
+    }).join('')}</tbody>
+  </table></div>
+  <div class="sec-note" style="margin:7px 0 0">자막과 모션을 표에서 바로 고칠 수 있습니다. 행을 누르면 그 장면으로 이동합니다.</div>`;
+}
+
+function onSceneClick(e) {
+  const row = e.target.closest('[data-scene]');
+  if (!row) return;
+  if (e.target.closest('input, select')) return;
+  const i = Number(row.dataset.scene);
+  state.sel.clip = i;
+  emit('select:clip', i);
+  seek(sceneRows()[i] ? sceneRows()[i].start : 0);
+  renderList();
+  renderDetail();
+  renderSceneTable();
+}
+
+function onSceneInput(e) {
+  const t = e.target;
+  if (t.dataset.scenesub) {
+    const seg = (state.project.segments || []).find((s) => s.id === t.dataset.scenesub);
+    if (!seg) return;
+    seg.subtitle = t.value;
+    syncNarrationToSegments({ prune: false });
+    mixDirty();
+    persist();
+    emit('project', { panels: ['text'], select: false });
+    return;
+  }
+  if (t.dataset.scenemotion) {
+    const c = state.project.clips[Number(t.dataset.scenemotion)];
+    if (!c) return;
+    c.motion = t.value;
+    c.motionSet = true;
+    mixDirty();
+    persist();
+    requestRender();
+    renderList();
+    renderDetail();
+  }
+}
+
+function onSceneChange(e) {
+  // 자막 칸을 벗어날 때 표를 다시 그려 줄바꿈·빈 칸 상태를 정리합니다.
+  if (e.target.dataset.scenesub) renderSceneTable();
+}
+
 export async function addMediaFiles(files) {
   const list = Array.from(files || []).filter(Boolean);
   if (!list.length) return;
@@ -286,6 +550,8 @@ export async function addMediaFiles(files) {
   }
   if (added.length) {
     ensureSegments();
+    // 사진이 여러 장 들어오면 바로 영상미가 살아나도록 인접 컷과 다른 방향의 카메라 모션을 배정합니다.
+    autoAssignMotions(state.project.clips);
     const p = state.project;
     state.sel.clip = p.clips.length - added.length;
     mixDirty();
@@ -436,7 +702,7 @@ export function renderList() {
     const thumb = asset && asset.thumb ? asset.thumb : '';
     const kindLabel = c.kind === 'video' ? '영상' : '사진';
     const speedTxt = c.kind === 'video' && c.speed !== 1 ? ` · ${c.speed}x` : '';
-    const motion = kfOf(c).on ? ' · ◆키프레임' : ({ none: '', zoomIn: ' · 줌인', zoomOut: ' · 줌아웃', panLR: ' · 패닝', panRL: ' · 패닝↔' }[c.motion] || '');
+    const motion = kfOf(c).on ? ' · ◆키프레임' : (c.kind === 'video' ? '' : ` · ${MOTION_SHORT[c.motion] || ''}`);
     return `<div class="clip-item${state.sel.clip === i ? ' sel' : ''}" data-index="${i}" draggable="true">
       <span class="clip-idx">${i + 1}</span>
       <div class="clip-thumb">${thumb ? `<img src="${thumb}" alt="">` : ''}<span class="kind">${kindLabel}</span></div>
@@ -663,16 +929,15 @@ export function renderDetail() {
       <div class="row">
         <label>모션 효과</label>
         <select class="grow" data-field="motion" ${kf.on ? 'disabled title="◆ 키프레임 모션이 켜져 있어 키프레임이 우선합니다"' : ''}>
-          ${[['none', '없음'], ['zoomIn', '부드러운 줌인'], ['zoomOut', '줌아웃'], ['panLR', '좌→우 패닝'], ['panRL', '우→좌 패닝']]
-            .map(([v, l]) => `<option value="${v}"${clip.motion === v ? ' selected' : ''}>${l}</option>`).join('')}
+          ${MOTIONS.map((m) => `<option value="${m.id}"${clip.motion === m.id ? ' selected' : ''}>${m.label}</option>`).join('')}
         </select>
+        <button class="btn tiny ghost" data-act="motionAll" type="button" title="사진 컷 모두에 이 모션을 적용">모두</button>
       </div>
       ${kfCard(clip, kf)}
       <div class="row">
         <label>컷 전환</label>
         <select class="grow" data-field="transition">
-          <option value="cut"${clip.transition === 'cut' ? ' selected' : ''}>컷 (바로 전환)</option>
-          <option value="fade"${clip.transition === 'fade' ? ' selected' : ''}>페이드 (0.45초)</option>
+          ${TRANSITIONS.map((t) => `<option value="${t.id}"${(clip.transition || 'cut') === t.id ? ' selected' : ''}>${t.label}</option>`).join('')}
         </select>
       </div>
       <div class="row">
@@ -767,7 +1032,10 @@ function applyField(clip, field, value) {
   } else if (['brightness', 'contrast', 'saturate'].includes(field)) {
     clip.adjust = clip.adjust || { brightness: 0, contrast: 0, saturate: 0 };
     clip.adjust[field] = clamp(Number(value), -50, 50);
-  } else if (field === 'motion' || field === 'transition' || field === 'fit') {
+  } else if (field === 'motion') {
+    clip.motion = value;
+    clip.motionSet = true;   // 직접 고른 모션은 자동 교차가 덮어쓰지 않습니다
+  } else if (field === 'transition' || field === 'fit') {
     clip[field] = value;
     if (field === 'fit') clip.fitSet = true; // 직접 고른 값은 사진 비율과 상관없이 그대로
   }
@@ -777,6 +1045,8 @@ function afterEdit() {
   mixDirty();
   emit('project', { panels: [], select: false });
   persist();
+  renderFx();
+  renderSceneTable();
 }
 
 function onListClick(e) {
@@ -842,6 +1112,20 @@ document.addEventListener('click', (e) => {
   const clip = currentClip();
   if (!clip) return;
   if (act === 'mute') { clip.muted = !clip.muted; afterEdit(); renderDetail(); }
+  else if (act === 'motionAll') {
+    let n = 0;
+    for (const c of state.project.clips) {
+      if (!c || c.kind !== 'image') continue;
+      if (c.kf && c.kf.on) continue;
+      c.motion = clip.motion;
+      c.motionSet = true;
+      n++;
+    }
+    afterEdit();
+    renderList();
+    renderDetail();
+    emit('toast', { msg: `사진 ${n}컷에 '${MOTION_SHORT[clip.motion] || clip.motion}' 모션을 적용했습니다.`, type: 'ok' });
+  }
   else if (act === 'replace') { replaceIndex = state.sel.clip; replacePicker.click(); }
   else if (act === 'resetAdjust') { clip.adjust = { brightness: 0, contrast: 0, saturate: 0 }; clip.zoom = 100; clip.offsetX = 0; clip.offsetY = 0; afterEdit(); renderDetail(); }
 });
@@ -890,10 +1174,10 @@ function onDrop(e) {
   renderList(); renderDetail(); renderMosaic();
 }
 
-export function refreshClips() { renderList(); renderDetail(); renderMosaic(); }
+export function refreshClips() { renderList(); renderDetail(); renderMosaic(); renderFx(); renderSceneTable(); }
 export function setSelectedClip(i) {
   state.sel.clip = i;
-  renderList(); renderDetail(); renderMosaic();
+  renderList(); renderDetail(); renderMosaic(); renderFx(); renderSceneTable();
 }
 
 /**

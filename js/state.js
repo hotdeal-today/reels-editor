@@ -1,6 +1,7 @@
 // state.js — 프로젝트 상태 · 저장 · 시간 계산
 import { idbGet, idbPut, idbAll } from './db.js';
 import { uid, clamp, debounce, emit } from './util.js';
+import { FX_VERSION, autoAssignMotions, isMotion, isTransition } from './fx.js';
 
 export const TEXT_KEYS = ['title', 'badge', 'subtitle'];
 export const TEXT_LABEL = { title: '제목', badge: '배지', subtitle: '자막' };
@@ -14,6 +15,7 @@ export function defaultStyle(key) {
     stroke: { on: false, color: '#000000', width: 3 },
     shadow: { on: true, color: '#000000', opacity: 55, x: 0, y: 6, blur: 14 },
     bg: { on: false, color: '#000000', opacity: 70, radius: 16, padX: 24, padY: 12 },
+    anim: 'rise',   // 등장 애니메이션 (rise · pop · fade · none)
     x: 540,
     y: 240,
   };
@@ -73,8 +75,12 @@ const LEGACY_MOSAIC_DEFAULT = { y: 76, h: 18, w: 100, strength: 32, blur: 4 };
 export function defaultProject() {
   return {
     version: 1,
+    fxVersion: FX_VERSION,
     name: '새 릴스',
     clips: [],
+    // v13 영상미 — 전체 색감 프리셋과 컷 전환 길이(초)
+    grade: 'original',
+    transitionDur: 0.3,
     mosaic: { ...MOSAIC_DEFAULT },
     texts: {
       title: defaultStyle('title'),
@@ -297,6 +303,7 @@ export async function loadProject() {
     state.project = defaultProject();
   } else {
     // 기본값 병합 (이전 저장본 호환)
+    const prevFx = Number(p.fxVersion) || 0;
     const d = defaultProject();
     state.project = {
       ...d, ...p,
@@ -312,9 +319,59 @@ export async function loadProject() {
     };
     migrateMosaic(state.project.mosaic);
     for (const c of state.project.clips || []) { if (c.mosaic) migrateMosaic(c.mosaic); }
+    if (prevFx < FX_VERSION) {
+      migrateFx(state.project);
+      state.project.fxVersion = FX_VERSION;
+      saveNow();
+    }
   }
   mixDirty();
   return state.project;
+}
+
+/**
+ * v12 → v13 저장본 손질(한 번만).
+ *  · 컷 전환이 '컷'으로 굳어 있던 프로젝트도 첫 컷 다음부터 크로스 페이드가 되게
+ *  · 모션이 '없음'인 사진 컷은 인접 컷과 겹치지 않게 자동 교차 모션을 배정
+ *  · 글자 등장 애니메이션 기본값(부드럽게 떠오르기)을 채움
+ * 예전 화면 그대로가 좋으면 편집기에서 컷별로 '없음'/'정지'로 되돌리면 됩니다.
+ */
+export function upgradeFx(p) {
+  if (!p) return false;
+  if (Number(p.fxVersion) >= FX_VERSION) return false;
+  migrateFx(p);
+  return true;
+}
+
+/** 실제 손질 — loadProject(예전 저장본)·프로젝트 불러오기에서 부릅니다. */
+export function migrateFx(p) {
+  if (!p) return false;
+  const clips = p.clips || [];
+  clips.forEach((c, i) => {
+    if (!c) return;
+    if (!isTransition(c.transition) || c.transition === 'cut') {
+      if (i > 0) c.transition = 'fade';
+    }
+    if (!isMotion(c.motion)) c.motion = 'none';
+    // 이미 골라 둔 모션(줌인·패닝 등)은 그대로 지킵니다 — '없음'인 컷만 자동 교차로 채웁니다.
+    if (c.motion && c.motion !== 'none') c.motionSet = true;
+  });
+  autoAssignMotions(clips);
+  for (const k of TEXT_KEYS) {
+    const st = p.texts && p.texts[k];
+    if (st && !st.anim) st.anim = 'rise';
+  }
+  if (p.grade == null) p.grade = 'original';
+  if (!(Number(p.transitionDur) > 0)) p.transitionDur = 0.3;
+  p.fxVersion = FX_VERSION;
+  return true;
+}
+
+function saveNow() {
+  const p = state.project;
+  if (!p) return;
+  p.updatedAt = Date.now();
+  idbPut('project', JSON.parse(JSON.stringify(p)), 'current').catch((e) => console.warn(e));
 }
 
 export function mixDirty() { state.mixDirty = true; }

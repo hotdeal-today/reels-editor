@@ -5,6 +5,7 @@ import { renderFrame } from './render.js';
 import { buildMix } from './audio.js';
 import { videoFor, seekVideo, waitVideoReady } from './media.js';
 import { clamp } from './util.js';
+import { transitionDur } from './fx.js';
 
 const VIDEO_CANDIDATES = [
   { codec: 'avc1.640028', mux: 'avc', label: 'H.264 High' },
@@ -52,15 +53,28 @@ function exportCanvas(w, h) {
   return { canvas: c, ctx };
 }
 
+async function seekClipVideo(clip, local) {
+  if (!clip || clip.kind !== 'video') return;
+  const v = videoFor(clip.assetId);
+  if (!v) return;
+  const want = clamp((clip.trimIn || 0) + local * (clip.speed || 1), 0, Math.max(0, (v.duration || 1) - 0.03));
+  await waitVideoReady(v, 4000);
+  await seekVideo(v, want);
+}
+
 async function drawExportFrame(ctx, t) {
   const loc = locate(t);
-  if (loc && loc.clip.kind === 'video') {
-    const v = videoFor(loc.clip.assetId);
-    if (v) {
-      const want = clamp((loc.clip.trimIn || 0) + loc.local * (loc.clip.speed || 1), 0, Math.max(0, (v.duration || 1) - 0.03));
-      await waitVideoReady(v, 4000);
-      await seekVideo(v, want);
+  const p = state.project;
+  if (loc) {
+    // 전환 구간이면 앞 클립의 마지막 프레임도 준비해야 크로스 페이드·슬라이드가 정확합니다.
+    // (같은 영상 파일을 연속으로 쓴 경우엔 한 엘리먼트라 앞 프레임을 따로 잡을 수 없습니다)
+    const type = loc.clip.transition || 'cut';
+    if (p && loc.index > 0 && type !== 'cut' && type !== 'none' && loc.local < transitionDur(p)) {
+      const prev = p.clips[loc.index - 1];
+      const sameVideo = prev && prev.kind === 'video' && prev.assetId === loc.clip.assetId;
+      if (prev && !sameVideo) await seekClipVideo(prev, Math.max(0, clipDur(prev) - 0.001));
     }
+    await seekClipVideo(loc.clip, loc.local);
   }
   renderFrame(ctx, t);
 }

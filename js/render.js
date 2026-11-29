@@ -2,10 +2,10 @@
 import { state, getAsset, locate, clipDur, mosaicOf, kfOf, clipIsContain } from './state.js';
 import { videoFor, imageFor } from './media.js';
 import { clamp, hexToRgba } from './util.js';
+import { gradeOf, motionCam, transitionDur, easeOut, textAnimState, textAnimOf } from './fx.js';
 
 export const DESIGN_W = 1080;
 export const DESIGN_H = 1920;
-const FADE = 0.45;
 
 // 담기(contain)일 때 사진이 들어갈 세로 띠 — 제목·배지 아래, 자막 위.
 const SAFE_GAP = 26;          // 글자와 사진 사이 여백 (1080×1920 기준 px)
@@ -155,7 +155,8 @@ export function applyMosaic(ctx, m, alpha = 1, designW = DESIGN_W, designH = DES
 
   // 4) 본 캔버스에 합성합니다.
   ctx.save();
-  ctx.globalAlpha = clamp(alpha, 0, 1);
+  // 바깥(전환 중)에서 준 투명도에 곱해 집니다 — 크로스 페이드 중 가림 영역만 진해지지 않게.
+  ctx.globalAlpha = ctx.globalAlpha * clamp(alpha, 0, 1);
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
   try { ctx.drawImage(soft, 0, 0, tw, th, ex, ey, ew, eh); } catch (e) { /* 무시 */ }
@@ -283,7 +284,7 @@ function textSafeBand() {
 const bgCanvas = document.createElement('canvas');
 const bgCtx = bgCanvas.getContext('2d');
 
-function drawBlurBackdrop(ctx, src, alpha) {
+function drawBlurBackdrop(ctx, src, alpha, filter = '') {
   const bw = 64, bh = 114;
   if (bgCanvas.width !== bw || bgCanvas.height !== bh) { bgCanvas.width = bw; bgCanvas.height = bh; }
   const sw = src.videoWidth || src.naturalWidth || src.width || 0;
@@ -299,15 +300,15 @@ function drawBlurBackdrop(ctx, src, alpha) {
   try { bgCtx.drawImage(src, (bw - dw) / 2, (bh - dh) / 2, dw, dh); } catch (e) { return; }
 
   ctx.save();
-  ctx.globalAlpha = clamp(alpha, 0, 1);
+  ctx.globalAlpha = ctx.globalAlpha * clamp(alpha, 0, 1);
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
   // 아주 작게 그린 그림을 크게 늘리면 그 자체로 흐려집니다 — 거기에 살짝만 더 번지게.
-  if ('filter' in ctx) ctx.filter = 'blur(12px)';
+  if ('filter' in ctx) ctx.filter = `${filter ? filter + ' ' : ''}blur(12px)`;
   try { ctx.drawImage(bgCanvas, -DESIGN_W * 0.05, -DESIGN_H * 0.05, DESIGN_W * 1.1, DESIGN_H * 1.1); } catch (e) { /* 무시 */ }
   ctx.filter = 'none';
   // 원본이 살짝 도드라지도록 어둡게
-  ctx.globalAlpha = clamp(alpha, 0, 1) * 0.32;
+  ctx.globalAlpha = ctx.globalAlpha * 0.32;
   ctx.fillStyle = '#000000';
   ctx.fillRect(0, 0, DESIGN_W, DESIGN_H);
   ctx.restore();
@@ -325,7 +326,7 @@ function drawPlaceholder(ctx, text) {
   ctx.restore();
 }
 
-function drawClip(ctx, clip, local, alpha) {
+function drawClip(ctx, clip, local, alpha, tr = null) {
   if (!clip) return;
   const asset = getAsset(clip.assetId);
   if (!asset) { drawPlaceholder(ctx, '미디어를 찾을 수 없습니다'); return; }
@@ -338,8 +339,24 @@ function drawClip(ctx, clip, local, alpha) {
     const img = imageFor(clip.assetId);
     if (img && img.complete && img.naturalWidth) { src = img; sw = img.naturalWidth; sh = img.naturalHeight; }
   }
+  // 컷 전환(들어오는 컷) — 크로스 페이드 · 줌 · 슬라이드. q: 0(전환 시작) → 1(완전히 들어옴)
+  const q = tr ? clamp(tr.q, 0, 1) : 1;
+  const trIn = tr ? easeOut(q) : 1;
+  const trAlpha = tr && tr.type !== 'slide' ? trIn : 1;
+  const trZoom = tr && tr.type === 'zoom' ? 1 + 0.12 * (1 - trIn) : 1;
+  const trDx = tr && tr.type === 'slide' ? (1 - trIn) * DESIGN_W : 0;
+
   if (!src) {
-    if (clip.kind === 'video') { drawPlaceholder(ctx, ''); } else { drawPlaceholder(ctx, ''); }
+    // 아직 안 읽힌 미디어라도 전환 중에는 투명도·이동을 그대로 따라가야 앞 컷을 가리지 않습니다.
+    ctx.save();
+    ctx.globalAlpha = clamp(alpha, 0, 1) * trAlpha;
+    if (trZoom !== 1 || trDx) {
+      ctx.translate(DESIGN_W / 2 + trDx, DESIGN_H / 2);
+      ctx.scale(trZoom, trZoom);
+      ctx.translate(-DESIGN_W / 2, -DESIGN_H / 2);
+    }
+    drawPlaceholder(ctx, '');
+    ctx.restore();
     return;
   }
 
@@ -363,17 +380,17 @@ function drawClip(ctx, clip, local, alpha) {
   // ◆ 키프레임 모션 — 켜져 있으면 시작(◆)→끝(◆) 값 사이를 부드럽게 보간합니다.
   // 이때는 기존 모션 효과·확대·위치 값 대신 키프레임이 우선합니다(충돌 방지).
   const kf = kfOf(clip);
+  let cam = { zoom: 1, dx: 0, dy: 0 };
   if (kf.on) {
     const e = kf.ease ? p * p * (3 - 2 * p) : p; // 카메라처럼 천천히 출발·도착
     const z = kf.a.zoom + (kf.b.zoom - kf.a.zoom) * e;
     scale = base * (z / 100);
     ox = ((kf.a.x + (kf.b.x - kf.a.x) * e) / 100) * DESIGN_W;
     oy = ((kf.a.y + (kf.b.y - kf.a.y) * e) / 100) * DESIGN_H;
-  } else if (clip.motion === 'zoomIn') scale *= 1 + 0.09 * p;
-  else if (clip.motion === 'zoomOut') scale *= 1.09 - 0.09 * p;
-  // 담기에서는 패닝을 쓰지 않습니다 — 사진이 화면 밖으로 밀려 잘리기 때문입니다.
-  else if (clip.motion === 'panLR' && !contain) { scale *= 1.07; ox += (p - 0.5) * 0.07 * DESIGN_W; }
-  else if (clip.motion === 'panRL' && !contain) { scale *= 1.07; ox += (0.5 - p) * 0.07 * DESIGN_W; }
+  } else {
+    // v13 켄번즈 — 줌인/줌아웃/패닝/틸트. 이징이 걸린 카메라처럼 천천히 출발해 천천히 멈춥니다.
+    cam = motionCam(clip.motion, p);
+  }
 
   const dw = sw * scale, dh = sh * scale;
   const dx = (DESIGN_W - dw) / 2 + ox;
@@ -381,19 +398,38 @@ function drawClip(ctx, clip, local, alpha) {
     ? band.top + (bandH - dh) / 2 + oy
     : (DESIGN_H - dh) / 2 + oy;
 
-  // 사진이 화면을 다 못 채우면 그 자리를 같은 사진의 흐린 배경으로 채웁니다.
-  if (contain && (dw < DESIGN_W - 1 || dh < DESIGN_H - 1)) drawBlurBackdrop(ctx, src, alpha);
+  // 색감 프리셋(전체) + 클립별 밝기·대비·채도를 한 번에 — 미리보기·MP4 모두 같은 필터.
+  const grade = gradeOf(state.project);
+  const fAdj = filterString(clip.adjust);
+  const filter = [grade.filter, fAdj === 'none' ? '' : fAdj].filter(Boolean).join(' ');
 
   ctx.save();
-  ctx.globalAlpha = clamp(alpha, 0, 1);
-  const f = filterString(clip.adjust);
-  if (f !== 'none') ctx.filter = f;
+  ctx.globalAlpha = clamp(alpha, 0, 1) * trAlpha;
+  if (trZoom !== 1 || trDx) {
+    ctx.translate(DESIGN_W / 2 + trDx, DESIGN_H / 2);
+    ctx.scale(trZoom, trZoom);
+    ctx.translate(-DESIGN_W / 2, -DESIGN_H / 2);
+  }
+  // 카메라 모션 — 사진과 흐린 배경을 함께 움직여, 화면에 빈 곳이 드러나지 않습니다.
+  ctx.save();
+  if (cam.zoom !== 1 || cam.dx || cam.dy) {
+    ctx.translate(DESIGN_W / 2 + cam.dx * DESIGN_W, DESIGN_H / 2 + cam.dy * DESIGN_H);
+    ctx.scale(cam.zoom, cam.zoom);
+    ctx.translate(-DESIGN_W / 2, -DESIGN_H / 2);
+  }
+
+  // 사진이 화면을 다 못 채우면 그 자리를 같은 사진의 흐린 배경으로 채웁니다.
+  if (contain && (dw < DESIGN_W - 1 || dh < DESIGN_H - 1)) drawBlurBackdrop(ctx, src, 1, grade.filter);
+
+  if (filter && 'filter' in ctx) ctx.filter = filter;
   try { ctx.drawImage(src, dx, dy, dw, dh); } catch (e) { /* 프레임 미준비 */ }
-  ctx.restore();
+  ctx.filter = 'none';
+  ctx.restore();  // 카메라
 
   // 기존 자막 가리기 — 이 클립에 자막 가림이 켜져 있으면 영역만 희뿌연 블러(원하면 픽셀화) 처리
   const mosaic = mosaicOf(clip);
-  if (mosaic.on) applyMosaic(ctx, mosaic, alpha);
+  if (mosaic.on) applyMosaic(ctx, mosaic, 1);
+  ctx.restore();  // 전환
 }
 
 function drawTextBlock(ctx, st, text, x, y) {
@@ -417,7 +453,7 @@ function drawTextBlock(ctx, st, text, x, y) {
 
   if (bg.on) {
     ctx.save();
-    ctx.globalAlpha = clamp((bg.opacity ?? 70) / 100, 0, 1);
+    ctx.globalAlpha = ctx.globalAlpha * clamp((bg.opacity ?? 70) / 100, 0, 1);
     ctx.fillStyle = bg.color || '#000';
     roundRect(ctx, left, top, boxW, boxH, bg.radius || 0);
     ctx.fill();
@@ -448,10 +484,13 @@ function drawTextBlock(ctx, st, text, x, y) {
   return { x: left, y: top, w: boxW, h: boxH };
 }
 
-function drawTexts(ctx, t) {
+function drawTexts(ctx, t, opts = {}) {
   const p = state.project;
-  lastRects = [];
   if (!p) return;
+  const track = opts.track !== false;
+  if (track) lastRects = [];
+  const alpha = clamp(opts.alpha == null ? 1 : opts.alpha, 0, 1);
+  const animate = opts.animate !== false;
   const active = p.segments.filter((s) => t >= s.start - 0.0001 && t < s.end - 0.0001);
   for (const seg of active) {
     for (const key of ['title', 'badge', 'subtitle']) {
@@ -459,9 +498,59 @@ function drawTexts(ctx, t) {
       if (!text || !String(text).trim()) continue;
       const st = p.texts[key];
       const pos = (seg.pos && seg.pos[key]) || { x: st.x, y: st.y };
-      const rect = drawTextBlock(ctx, st, text, pos.x, pos.y);
-      if (rect) lastRects.push({ ...rect, key, segId: seg.id });
+      // 컷이 시작하면 글자가 살짝 떠오르며/톡 튀며 나타납니다(기본: 부드럽게 떠오르기).
+      const anim = animate ? textAnimState(textAnimOf(p, key), t - seg.start) : { alpha: 1, s: 1, dy: 0 };
+      const a = alpha * anim.alpha;
+      if (a <= 0.002) continue;
+      let rect = null;
+      ctx.save();
+      ctx.globalAlpha = a;
+      if (anim.s !== 1 || anim.dy) {
+        ctx.translate(pos.x, pos.y + anim.dy);
+        ctx.scale(anim.s, anim.s);
+        ctx.translate(-pos.x, -pos.y);
+        rect = drawTextBlock(ctx, st, text, pos.x, pos.y);
+        if (rect) {
+          rect = {
+            x: pos.x + (rect.x - pos.x) * anim.s,
+            y: pos.y + anim.dy + (rect.y - pos.y) * anim.s,
+            w: rect.w * anim.s,
+            h: rect.h * anim.s,
+          };
+        }
+      } else {
+        rect = drawTextBlock(ctx, st, text, pos.x, pos.y);
+      }
+      ctx.restore();
+      if (rect && track) lastRects.push({ ...rect, key, segId: seg.id });
     }
+  }
+}
+
+/** 색감 프리셋의 분위기 — 시네마틱 비네트, 따뜻한 빛 번짐 (글자 아래·영상 위) */
+function drawGradeOverlay(ctx, grade) {
+  if (!grade || (!grade.vignette && !grade.warm)) return;
+  if (grade.vignette > 0) {
+    const r0 = Math.min(DESIGN_W, DESIGN_H) * 0.34;
+    const r1 = Math.hypot(DESIGN_W, DESIGN_H) * 0.56;
+    const g = ctx.createRadialGradient(DESIGN_W / 2, DESIGN_H / 2, r0, DESIGN_W / 2, DESIGN_H / 2, r1);
+    g.addColorStop(0, 'rgba(0,0,0,0)');
+    g.addColorStop(0.62, `rgba(0,0,0,${(grade.vignette * 0.3).toFixed(3)})`);
+    g.addColorStop(1, `rgba(0,0,0,${grade.vignette.toFixed(3)})`);
+    ctx.save();
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, DESIGN_W, DESIGN_H);
+    ctx.restore();
+  }
+  if (grade.warm > 0) {
+    const g = ctx.createLinearGradient(0, 0, 0, DESIGN_H);
+    g.addColorStop(0, `rgba(255,184,110,${(grade.warm * 0.16).toFixed(3)})`);
+    g.addColorStop(0.5, 'rgba(255,184,110,0)');
+    g.addColorStop(1, `rgba(96,48,14,${(grade.warm * 0.13).toFixed(3)})`);
+    ctx.save();
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, DESIGN_W, DESIGN_H);
+    ctx.restore();
   }
 }
 
@@ -475,18 +564,43 @@ export function renderFrame(ctx, t, opts = {}) {
 
   const p = state.project;
   const clips = p ? p.clips : [];
+  let incoming = null;   // 전환 중 들어오는 컷(깜박임 연출용)
   if (clips.length) {
-    const tt = clamp(t, 0, Math.max(0, clips.reduce((a, c) => a + clipDur(c), 0)) - 0.0001);
+    const total = clips.reduce((a, c) => a + clipDur(c), 0);
+    const tt = clamp(t, 0, Math.max(0, total) - 0.0001);
     const loc = locate(tt);
     if (loc) {
-      const fadeIn = loc.clip.transition === 'fade' && loc.index > 0 && loc.local < FADE;
-      if (fadeIn) {
-        const prev = clips[loc.index - 1];
-        drawClip(ctx, prev, clipDur(prev) - 0.001, 1);
-        drawClip(ctx, loc.clip, loc.local, loc.local / FADE);
-        ctx.globalAlpha = 1;
+      const prev = loc.index > 0 ? clips[loc.index - 1] : null;
+      const type = loc.clip.transition || 'cut';
+      // 전환 길이 — 컷 길이의 절반을 넘지 않게(짧은 컷에서도 자연스럽게)
+      const T = prev ? Math.min(transitionDur(p), loc.dur * 0.45, clipDur(prev) * 0.45) : 0;
+      const on = !!(prev && T > 0.04 && type !== 'cut' && type !== 'none' && loc.local < T);
+      if (on) {
+        const q = clamp(loc.local / T, 0, 1);
+        const prevDur = clipDur(prev);
+        // ① 나가는 컷 — 마지막 프레임과 그 순간의 글자
+        drawClip(ctx, prev, Math.max(0, prevDur - 0.001), 1);
+        drawTexts(ctx, Math.max(0, loc.start - 0.001), { track: false });
+        // ② 들어오는 컷 — 크로스 페이드 · 줌 · 슬라이드
+        drawClip(ctx, loc.clip, loc.local, 1, { type, q });
+        const tAlpha = type === 'slide' ? clamp((q - 0.25) / 0.75, 0, 1) : easeOut(q);
+        drawTexts(ctx, tt, { alpha: tAlpha });
+        incoming = { type, q };
       } else {
         drawClip(ctx, loc.clip, loc.local, 1);
+        drawTexts(ctx, tt);
+      }
+    }
+    drawGradeOverlay(ctx, gradeOf(p));
+    // 밝은 플래시 — 전환 한가운데에서 흰 빛이 확 번졌다 사라집니다.
+    if (incoming && incoming.type === 'flash') {
+      const a = Math.sin(Math.PI * clamp(incoming.q, 0, 1)) * 0.78;
+      if (a > 0.004) {
+        ctx.save();
+        ctx.globalAlpha = a;
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, DESIGN_W, DESIGN_H);
+        ctx.restore();
       }
     }
   } else {
@@ -499,7 +613,6 @@ export function renderFrame(ctx, t, opts = {}) {
     ctx.restore();
   }
 
-  drawTexts(ctx, t);
   // 가이드(점선·위치 안내)는 미리보기에서만. 블러 박스를 끄는 동안에도 보여 줍니다.
   // MP4·캐러셀·썸네일 내보내기는 renderFrame(ctx, t)로 가이드 없이 그립니다.
   if (opts.guide && (guideOn || mosaicDragging)) drawMosaicGuide(ctx);

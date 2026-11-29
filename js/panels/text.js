@@ -5,6 +5,7 @@ import { syncNarrationToSegments, cleanNarrationTrack, voiceFor, voiceIsStale } 
 import { fontOptionsHtml, allFonts, addCustomFont, ensureFont, fontInfo } from '../fonts.js';
 import { seek } from '../player.js';
 import { PALETTE, PRESETS } from '../presets.js';
+import { TEXT_ANIMS } from '../fx.js';
 
 export { PRESETS };
 
@@ -341,6 +342,14 @@ export function renderStyleCard() {
       <span style="font-size:10px;color:var(--muted)">px</span>
     </div>
 
+    <div class="row">
+      <label>등장 애니메이션</label>
+      <select class="grow" data-style="anim">
+        ${TEXT_ANIMS.map((a) => `<option value="${a.id}"${(st.anim || 'rise') === a.id ? ' selected' : ''}>${a.label}</option>`).join('')}
+      </select>
+    </div>
+    <div class="sec-note" style="margin:0 0 8px">컷이 바뀔 때 이 글자가 나타나는 방식입니다. 기본은 <b>부드럽게 떠오르기</b>이고, 영상에는 그대로 적용됩니다.</div>
+
     <div class="row" style="margin-top:10px">
       <label>위치 X · Y</label>
       <input type="number" data-pos="x" value="${Math.round(pos.x)}" min="0" max="1080" step="1" style="width:64px">
@@ -394,7 +403,7 @@ function onStyleInput(e) {
   if (path === 'color') {
     $$('.swatch', styleCard).forEach((b) => b.classList.toggle('on', b.dataset.color.toLowerCase() === String(val).toLowerCase()));
   }
-  afterEdit([]);
+  afterEdit(path === 'anim' ? ['clips'] : []);
 }
 
 function onStyleClick(e) {

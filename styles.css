@@ -475,6 +475,30 @@ input[type="checkbox"] { accent-color: var(--accent); width: 14px; height: 14px;
 .kf-presets .btn { justify-content: flex-start; text-align: left; padding: 5px 7px; font-size: 10.5px; line-height: 1.25; }
 .kf-presets .btn:hover { border-color: var(--accent); color: var(--accent); }
 
+/* ── 🎬 영상미 (모션·전환·색감) ───────────────── */
+.fx-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
+.fx-grid .btn { justify-content: center; padding: 5px 3px; font-size: 10.5px; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fx-grid .btn.primary { background: rgba(255, 216, 77, .16); border-color: rgba(255, 216, 77, .5); color: #ffe98a; }
+
+/* ── ▦ 장면 표 ────────────────────────────── */
+.scene-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; background: #0f1319; }
+.scene-tbl { width: 100%; border-collapse: collapse; font-size: 10.5px; }
+.scene-tbl th {
+  text-align: left; color: var(--muted); font-weight: 600; padding: 5px 6px;
+  border-bottom: 1px solid var(--line); background: #10141a; white-space: nowrap;
+}
+.scene-tbl td { padding: 4px 6px; border-bottom: 1px solid rgba(255, 255, 255, .05); vertical-align: middle; }
+.scene-tbl tr:last-child td { border-bottom: none; }
+.scene-tbl tbody tr { cursor: pointer; }
+.scene-tbl tbody tr:hover { background: rgba(255, 255, 255, .03); }
+.scene-tbl tbody tr.sel { background: rgba(255, 216, 77, .08); }
+.scene-tbl td.n b { display: block; font-size: 11px; }
+.scene-tbl td.n .kind { color: var(--muted); font-size: 9px; }
+.scene-tbl td.t { color: var(--text-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.scene-tbl td.sub input { width: 100%; min-width: 84px; padding: 3px 6px; font-size: 10.5px; }
+.scene-tbl td.mo select { padding: 3px 4px; font-size: 10.5px; max-width: 86px; }
+.scene-tbl .none { color: var(--muted); font-size: 9.5px; white-space: nowrap; }
+
 /* ── 글자 패널 ────────────────────────── */
 .font-grid { display: grid; grid-template-columns: 1fr; gap: 6px; }
 .font-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }

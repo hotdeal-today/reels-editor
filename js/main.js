@@ -4,6 +4,7 @@ import { state, loadProject, loadAssets, persist, newProject, totalDuration, act
 import { openDB, idbClear } from './db.js';
 import { warmupBuiltinFonts, loadCustomFontsFromDB, ensureFont } from './fonts.js';
 import { initClipsPanel, addMediaFiles, refreshClips, setSelectedClip, syncMosaicControls } from './panels/clips.js';
+import { preloadClips } from './media.js';
 import { initTextPanel, refreshTextPanel, syncPositionInputs, renderStyleCard } from './panels/text.js';
 import { initAudioPanel, refreshAudioPanel, selectSfx } from './panels/audio.js';
 import { initExportPanel, refreshExportPanel } from './panels/export.js';
@@ -21,6 +22,7 @@ async function boot() {
   try { await openDB(); } catch (e) { console.warn(e); }
   await loadProject();
   await loadAssets();
+  preloadClips();
   // 옛 저장본에 남은 겹친·옛 구간 나레이션을 정리하고, 대본·시작 시각을 지금 자막에 맞춥니다.
   try {
     const cleaned = cleanNarrationTrack({ forget: false });
@@ -184,6 +186,7 @@ function setSaveStatus(kind) {
 function wireEvents() {
   on('project', (d = {}) => {
     const panels = d.panels || [];
+    preloadClips();
     if (panels.includes('clips')) refreshClips();
     if (panels.includes('text')) refreshTextPanel();
     if (panels.includes('audio')) refreshAudioPanel();
