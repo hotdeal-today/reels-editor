@@ -66,6 +66,7 @@ export function initClipsPanel(el) {
         </div>
         <div class="sec-note" style="margin:2px 0 7px">
           <b>메모가 있으면 메모를 먼저</b> 쓰고, 메모가 비어 있으면 <b>사이트 본문</b>을 읽어 특징·가격 포인트를 뽑습니다.
+          <b>세 칸이 모두 비어 있어도</b> 올린 영상·사진 장면을 보고 자막을 만들고(키가 있으면 화면까지 직접 봄),
           자막을 만들면 <b>나레이션 시간도 1:1</b>로 같이 맞춰집니다.
         </div>
         <div class="row" style="gap:8px">
@@ -84,6 +85,7 @@ export function initClipsPanel(el) {
         </div>
         <div class="ai-status hidden" id="prodStatus"></div>
         <div class="prod-lines hidden" id="prodLines"></div>
+        <div class="sec-note hidden" id="prodHint" style="margin-top:6px;font-size:10px;line-height:1.5;color:#8a93a3"></div>
       </div>
     </div>
 
@@ -1278,7 +1280,7 @@ function syncProductForm() {
     if (el && document.activeElement !== el) el.value = v;
   }
   const ks = $('#prodKeyState', pane);
-  if (ks) ks.textContent = loadAiSettings().apiKey ? 'Gemini 키 있음 · 후킹 자막' : '키 없음 · 메모 문장으로 배치';
+  if (ks) ks.textContent = loadAiSettings().apiKey ? 'Gemini 키 있음 · 영상 화면까지 보고 자막' : '키 없음 · 기본 후기 자막(영상 분석은 키 필요)';
 }
 
 function saveProductForm() {
@@ -1293,8 +1295,13 @@ function saveProductForm() {
   syncProductForm();
 }
 
-function renderProdLines(lines) {
+function renderProdLines(lines, hint = '') {
   const box = $('#prodLines', pane);
+  const hb = $('#prodHint', pane);
+  if (hb) {
+    hb.classList.toggle('hidden', !hint);
+    hb.textContent = hint || '';
+  }
   if (!box) return;
   if (!lines || !lines.length) { box.classList.add('hidden'); box.innerHTML = ''; return; }
   box.classList.remove('hidden');
@@ -1303,17 +1310,18 @@ function renderProdLines(lines) {
   )).join('');
 }
 
-/** 제품 정보가 없으면 입력하라고 안내하고 false */
-function ensureProductInput() {
-  const p = state.project;
-  const prod = p.product || {};
-  if (!prod.name && !prod.notes && !prod.url) {
-    prodStatus('제품명이나 특장점·단점 메모를 먼저 적어 주세요.', 'err');
-    const el = $('#prodNotes', pane);
-    if (el) el.focus();
-    return false;
-  }
-  return true;
+/** 제품 정보 세 칸이 모두 비었는지 — 비었으면 영상·사진 장면으로 자막을 만듭니다. */
+function productInfoEmpty(p) {
+  const prod = (p && p.product) || {};
+  return !prod.name && !prod.notes && !prod.url;
+}
+
+/** 영상·사진 장면 분석용 재료 — 파일명·프로젝트 제목을 힌트로 넘깁니다. */
+function visualHints(p) {
+  return {
+    clipNames: (p.clips || []).map((c) => c.name || ''),
+    title: p.name && p.name !== '새 릴스' ? p.name : '',
+  };
 }
 
 function setProdBusy(on, label) {
@@ -1335,10 +1343,15 @@ async function oneClickReel() {
   const p = state.project;
   if (!p.clips.length) { prodStatus('사진·영상을 먼저 올려 주세요. 올린 컷 수만큼 자막을 만듭니다.', 'err'); return; }
   saveProductForm();
-  if (!ensureProductInput()) return;
   const target = Number(($('#fitCustom', pane) || {}).value) || 18;
+  const emptyInfo = productInfoEmpty(p);
   setProdBusy(true, '자동 편집 중…');
-  prodStatus('컷 길이 · 모션 · 자막 · 효과음을 한 번에 세팅하는 중…', 'warn');
+  prodStatus(
+    emptyInfo
+      ? '제품 정보 없이 올린 영상·사진 장면을 보고 자막까지 한 번에 세팅하는 중…'
+      : '컷 길이 · 모션 · 자막 · 효과음을 한 번에 세팅하는 중…',
+    'warn',
+  );
   try {
     // 1) 컷 길이 — 목표 총 길이에 맞춤
     try { autoFitCuts(target); } catch (e) { console.warn(e); }
@@ -1347,17 +1360,19 @@ async function oneClickReel() {
       autoAssignMotions(p.clips, { force: true });
       p.clips.forEach((c, i) => { if (i > 0 && (!c.transition || c.transition === 'cut')) c.transition = 'fade'; });
     } catch (e) { console.warn(e); }
-    // 3) 제품 정보 → 자막 (자막 칸은 클립 경계와 정확히 같습니다)
+    // 3) 제품 정보 → 자막 (없으면 영상·사진 장면 → 기본 후기). 자막 칸은 클립 경계와 정확히 같습니다)
     const cuts = p.clips.length;
     const res = await generateProductCopy({
       name: p.product.name, url: p.product.url, notes: p.product.notes, cuts,
+      ...visualHints(p),
       onStatus: (m) => prodStatus(m, 'warn'),
     });
     if (!res.lines || !res.lines.length) { prodStatus(res.siteNotice || '자막을 만들지 못했습니다.', 'err'); return; }
     applyCaptions(res.lines, { title: res.title, badge: res.badge });
     // 제품 정보로 만든 릴스는 광고(제휴) 콘텐츠 — 우측 상단 고지를 기본으로 켝니다(2번 탭에서 문구·끄기 조절).
-    if (p.ad) p.ad.on = true;
-    renderProdLines(res.lines);
+    // 제품 정보 없이 장면만으로 만든 정보성 릴스는 '광고'를 붙이지 않습니다.
+    if (p.ad && !emptyInfo) p.ad.on = true;
+    renderProdLines(res.lines, res.hint);
     // 4) 디자인
     try { applyDesignSet(loadAiSettings().design || 'neon'); } catch (e) { console.warn(e); }
     // 5) 효과음 — 첫 등장 + 컷 전환 (너무 많지 않게)
@@ -1382,8 +1397,7 @@ async function oneClickReel() {
       ttsNote = ' · 나레이션은 3번에서 Gemini 키로 만들 수 있어요';
     }
     emit('project', { panels: ['clips', 'text', 'audio'], select: false });
-    prodStatus(`릴스 자동 세팅 완료 — 컷 ${p.clips.length}개 · 자막 ${res.lines.length}개${ttsNote}. 바로 재생해 보고 2·3번에서 고치세요.`, 'ok');
-    emit('toast', { msg: `릴스 자동 세팅 완료 — 컷 ${p.clips.length}개 · 자막 ${res.lines.length}개${ttsNote}`, type: 'ok' });
+    prodStatus(`릴스 자동 세팅 완료 — 컷 ${p.clips.length}개 · 자막 ${res.lines.length}개${ttsNote}. 바로 재생해 보고 2·3번에서 고치세요.`, 'ok');    emit('toast', { msg: `릴스 자동 세팅 완료 — 컷 ${p.clips.length}개 · 자막 ${res.lines.length}개${ttsNote}`, type: 'ok' });
     seek(0);
     setTimeout(() => { play().catch(() => {}); }, 320);
   } catch (e) {
@@ -1402,13 +1416,17 @@ async function oneClickCarousel() {
   setProdBusy(true, '만드는 중…');
   try {
     const hasText = (p.segments || []).some((sg) => String(sg.subtitle || '').trim());
-    if (!hasText && ensureProductInput()) {
-      prodStatus('카드에 넣을 자막을 먼저 만드는 중…', 'warn');
+    if (!hasText) {
+      prodStatus(productInfoEmpty(p) ? '제품 정보 없이 올린 장면으로 카드 자막을 만드는 중…' : '카드에 넣을 자막을 먼저 만드는 중…', 'warn');
       const res = await generateProductCopy({
         name: p.product.name, url: p.product.url, notes: p.product.notes, cuts: p.clips.length,
+        ...visualHints(p),
         onStatus: (m) => prodStatus(m, 'warn'),
       });
-      if (res.lines && res.lines.length) { applyCaptions(res.lines, { title: res.title, badge: res.badge }); renderProdLines(res.lines); }
+      if (res.lines && res.lines.length) {
+        applyCaptions(res.lines, { title: res.title, badge: res.badge });
+        renderProdLines(res.lines, res.hint);
+      }
     }
     emit('project', { panels: ['clips', 'text', 'audio'], select: false });
     const tab = document.querySelector('.tab[data-tab="export"]');
@@ -1435,15 +1453,16 @@ async function makeProductCaptions() {
   const name = p.product.name;
   const url = p.product.url;
   const notes = p.product.notes;
-  if (!name && !notes && !url) { prodStatus('제품명이나 특장점·장단점 메모를 먼저 적어 주세요.', 'err'); return; }
+  const emptyInfo = !name && !notes && !url;
   const btn = $('#prodMake', pane);
   const cuts = p.clips.length;
   prodRunning = true;
   if (btn) { btn.disabled = true; btn.textContent = '자막 만드는 중…'; }
-  prodStatus('제품 정보로 자막을 만드는 중…', 'warn');
+  prodStatus(emptyInfo ? '제품 정보 없이 올린 영상·사진 장면으로 자막을 만드는 중…' : '제품 정보로 자막을 만드는 중…', 'warn');
   try {
     const res = await generateProductCopy({
       name, url, notes, cuts,
+      ...visualHints(p),
       onStatus: (m) => prodStatus(m, 'warn'),
     });
     if (!res.lines || !res.lines.length) {
@@ -1451,10 +1470,10 @@ async function makeProductCaptions() {
       return;
     }
     const n = applyCaptions(res.lines, { title: res.title, badge: res.badge });
-    if (p.ad) p.ad.on = true;   // 제품 정보로 만든 릴스 — 광고 고지 기본 켜기
-    renderProdLines(res.lines);
+    if (p.ad && !emptyInfo) p.ad.on = true;   // 제품 정보로 만든 릴스 — 광고 고지 기본 켜기
+    renderProdLines(res.lines, res.hint);
     emit('project', { panels: ['clips', 'text', 'audio'], select: false });
-    const via = { gemini: 'Gemini', 'local+site': '사이트 본문', local: '메모' }[res.via] || res.via;
+    const via = { gemini: 'Gemini', 'local+site': '사이트 본문', local: '메모', video: '영상·사진 화면(Gemini)', default: '기본 후기 틀' }[res.via] || res.via;
     prodStatus(
       `자막 ${n}개를 ${via} 기준으로 만들었습니다 · 나레이션 시간도 1:1로 맞췄습니다`
       + `${res.siteNotice ? ` · ${res.siteNotice}` : ''}`,

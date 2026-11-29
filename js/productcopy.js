@@ -5,11 +5,14 @@
 //    특징·가격·포인트를 뽑습니다. 읽기가 막히면 절대 지어내지 않고 안내만 돌려줍니다.
 //  · Gemini 키가 있으면 위 사실만 넣어 후킹형 자막을 만들고, 키가 없어도
 //    메모 문장을 고민 → 해결 → 디테일 → CTA 순서로 컷 수에 맞춰 배치합니다.
+//  · 제품명·사이트·메모가 모두 비었거나 사이트에서 특징을 못 뽑으면 멈추지 않고,
+//    올린 영상·사진의 프레임을 Gemini 에 보내 장면에 맞게 뽑고(키가 있을 때),
+//    키가 없으면 컷 수에 맞는 기본 후기형 자막을 즉시 채웁니다. (v15c)
 //  · 대표 문구는 오직 '고민 → 해결 → 디테일 → (솔직한 단점) → CTA' 순서입니다.
 import { extractKeywords } from './captions.js';
 import { fetchBlogText } from './captions.js';
 import { loadAiSettings, saveAiSettings, listModels, pickModels } from './gemini.js';
-import { askGeminiText } from './ai.js';
+import { askGeminiText, askGemini, collectFrames } from './ai.js';
 
 export const PRODUCT_STRUCTURE = '고민 → 해결 → 디테일 → 솔직한 단점 → CTA';
 
@@ -27,6 +30,170 @@ const FILLERS = [
   '이건 진짜 알아두세요',
   '생각보다 달라서 놀랐어요',
 ];
+
+// ── 제품 정보가 비어 있을 때의 기본 후기형 자막 (v15c) ─────────
+//  · 세 칸(제품명·사이트·메모)이 모두 비어도 멈추지 않고, 올린 컷 수에 맞춰
+//    사실을 지어내지 않는 담백한 후기 흐름(도입 → 장면 → CTA)을 채웁니다.
+const REVIEW_HOOKS = [
+  '이거 궁금하셨죠, 먼저 보여드릴게요',
+  '영상으로 하나씩 보여드릴게요',
+  '직접 찍은 장면부터 볼까요',
+  '사진으로만 봐도 느낌 오시죠',
+  '끝까지 보시면 도움이 되실 거예요',
+];
+const REVIEW_BODIES = [
+  '첫 장면부터 천천히 볼게요',
+  '이 부분이 제일 마음에 들어요',
+  '가까이서 보면 디테일이 살아요',
+  '실제로 써 보면 느낌이 달라요',
+  '손에 잡히는 모습 그대로예요',
+  '움직이는 장면으로 보여드릴게요',
+  '하루 써 보고 남긴 장면이에요',
+  '이건 꼭 같이 보셔야 해요',
+  '생각보다 훨씬 자연스러워요',
+  '크기와 색감도 그대로 담았어요',
+  '설치하고 나서 찍은 모습이에요',
+  '매일 쓰는 자리에서 찍었어요',
+  '한 번 더 가까이서 볼게요',
+  '이 장면은 영상으로 봐야 해요',
+  '마지막 장면까지 봐 주세요',
+];
+const REVIEW_CTAS = [
+  '자세한 내용은 본문에 정리했어요',
+  '더 궁금한 건 댓글로 남겨 주세요',
+  '필요한 정보는 본문에 있어요',
+  '저장해 두고 천천히 보세요',
+];
+const REVIEW_TITLES = ['직접 써 본 후기', '사진으로 보는 후기', '영상으로 보는 후기'];
+
+export const NO_KEY_HINT =
+  'Gemini 키(5번 AI 세팅)를 넣으면 올린 영상 화면까지 직접 보고 그 장면에 맞는 자막을 뽑습니다. 지금은 기본 후기 틀로 채웠어요.';
+
+export const VISUAL_THIN_HINT =
+  '사이트에서 제품 특징을 거의 찾지 못해 올린 영상·사진 장면으로 자막을 채웠어요. 상세페이지 문구를 ‘특장점 메모’에 붙여넣으면 그 문장이 먼저 반영됩니다.';
+
+const rot = (arr, i) => arr[((Math.round(Number(i) || 0) % arr.length) + arr.length) % arr.length];
+
+function pickUnused(pool, used, start) {
+  for (let k = 0; k < pool.length; k++) {
+    const v = pool[(((start + k) % pool.length) + pool.length) % pool.length];
+    if (!used.has(v)) return v;
+  }
+  return rot(pool, start);
+}
+
+/**
+ * 제품 정보 없이도 컷 수에 맞춰 바로 쓰는 기본 후기형 자막.
+ *  · 도입(후킹) 1 + 장면 설명(컷 수-2) + CTA 1. 같은 문장은 반복하지 않습니다.
+ * @returns {string[]} 자막 문장 배열(길이 = cuts)
+ */
+export function buildDefaultReviewLines({ name = '', cuts = 6, clipNames = [] } = {}) {
+  const n = Math.max(1, Math.round(Number(cuts) || 1));
+  const seed = n + String((clipNames || []).join('')).length;
+  const hook = name ? `${clean(name)}, 먼저 보여드릴게요` : pickUnused(REVIEW_HOOKS, new Set(), seed);
+  if (n === 1) return [wrapLine(hook)];
+  const used = new Set([hook]);
+  const out = [wrapLine(hook)];
+  for (let i = 0; i < n - 2; i++) {
+    const line = pickUnused(REVIEW_BODIES, used, seed + i);
+    used.add(line);
+    out.push(wrapLine(line));
+  }
+  const cta = pickUnused(REVIEW_CTAS, used, seed);
+  out.push(wrapLine(cta));
+  return out.slice(0, n);
+}
+
+/** 제품 정보 없이 프레임(영상 화면·사진)을 보내는 멀티모달 프롬프트 */
+export function buildVisualPrompt({ name = '', cuts = 6, clipNames = [], title = '', frameLabels = [], memo = '' } = {}) {
+  const n = Math.max(1, Math.round(Number(cuts) || 1));
+  return `당신은 한국 1인 쇼핑·리뷰 릴스 작가입니다. 제품명·사이트·특장점을 적지 않았습니다.
+대신 첨부한 이미지가 사용자가 올린 영상·사진의 실제 장면입니다(영상은 여러 시점에서 캡처).
+프레임에 실제로 보이는 것(사물·색·질감·공간·사람의 손과 동작·사용 장면)을 근거로, 세로 릴스 자막 ${n}개를 만드세요.
+
+[파일명·제목 힌트]
+${[title ? `제목: ${title}` : '', clipNames.length ? `파일명: ${clipNames.filter(Boolean).slice(0, 12).join(', ')}` : '', memo ? `이전 사이트 발췌: ${String(memo).slice(0, 600)}` : ''].filter(Boolean).join('\n') || '(없음)'}
+[프레임] ${frameLabels.filter(Boolean).join(' / ') || '(첨부 이미지 순서대로)'}
+
+규칙
+1. 자막은 정확히 ${n}개. 흐름은 ① 고민/문제 제기 ② 핵심 매력·해결 ③ 디테일(구성·쓰임) ④ (화면에 보이는) 아쉬운 점 ⑤ CTA.
+2. 화면에서 확인되는 것만 쓰세요. 확인되지 않은 제품명·가격·수치·성능·순위는 절대 지어내지 마세요.
+3. 장면이 애매하면 눈에 보이는 색·형태·움직임을 담백하게 묘사하세요(예: "손바닥만 한 크기예요"는 화면에 보일 때만).
+4. 말투는 20~30대 여성이 친구에게 말하듯 한 문장 구어체. '~입니다' 금지, AI 티 나는 요약·설명 금지.
+5. 한 자막은 18~24자, 길면 줄바꿈(\\n)으로 최대 2줄. 이모지·해시태그·영어 금지.
+6. title 은 장면을 살린 후킹 한 줄(20자 이내), badge 는 짧은 강조(12자 이내, 없으면 빈 문자열).
+7. 출력은 JSON 하나만:
+{"title":"...","badge":"...","lines":["자막1","자막2", ... ${n}개]}`;
+}
+
+/**
+ * 영상·사진 장면만으로 자막을 만듭니다. (제품 정보가 비었거나 사이트에서 특징을 못 뽑았을 때)
+ *  · 키가 있으면 프레임을 Gemini 에 보내 장면에 맞는 자막을 받고,
+ *  · 키가 없거나 실패하면 기본 후기형 자막으로 즉시 채웁니다(멈추지 않음).
+ */
+export async function generateVisualCopy({ name = '', cuts = 6, frames = null, clipNames = [], title = '', siteNotice = '', blocked = false, onStatus = () => {} } = {}) {
+  const n = Math.max(1, Math.round(Number(cuts) || 1));
+  const s = loadAiSettings();
+  const local = buildDefaultReviewLines({ name, cuts: n, clipNames });
+  const localTitle = name ? wrapLine(name, 20, 1) : rot(REVIEW_TITLES, n + String((clipNames || []).join('')).length);
+  const fallback = (hint) => ({
+    lines: local,
+    title: localTitle,
+    badge: '',
+    via: 'default',
+    siteText: '',
+    siteNotice: '',
+    blocked,
+    hint: [hint, siteNotice].filter(Boolean).join(' '),
+  });
+
+  if (!s.apiKey) return fallback(NO_KEY_HINT);
+
+  let shots = Array.isArray(frames) ? frames.filter(Boolean) : [];
+  if (!shots.length) {
+    try {
+      onStatus('올린 영상·사진에서 장면을 뽑는 중…');
+      shots = await collectFrames(12);
+    } catch (e) { shots = []; }
+  }
+  if (!shots.length) return fallback('올린 영상·사진에서 화면을 읽지 못해 기본 후기 자막으로 채웠어요. 사진·영상을 다시 올리거나 Gemini 키를 확인해 주세요.');
+
+  try {
+    onStatus(`Gemini가 프레임 ${shots.length}장을 보고 장면에 맞는 자막을 쓰는 중…`);
+    const model = await resolveTextModel(s.apiKey);
+    if (model) {
+      const { raw } = await askGemini({
+        apiKey: s.apiKey,
+        model,
+        prompt: buildVisualPrompt({
+          name, cuts: n, clipNames, title,
+          frameLabels: shots.map((f) => f.label || ''),
+          memo: siteNotice,
+        }),
+        frames: shots,
+        temperature: 0.85,
+      });
+      const plan = parseProductPlan(raw, n);
+      if (plan.lines.filter(Boolean).length >= Math.min(n, 2)) {
+        for (let i = 0; i < n; i++) if (!plan.lines[i]) plan.lines[i] = local[i] || local[local.length - 1] || '';
+        return {
+          lines: plan.lines,
+          title: plan.title || localTitle,
+          badge: plan.badge || '',
+          via: 'video',
+          siteText: '',
+          siteNotice: '',
+          blocked,
+          frames: shots.length,
+          hint: siteNotice,
+        };
+      }
+    }
+  } catch (e) {
+    return fallback(`영상 화면 분석이 되지 않아 기본 후기 자막으로 채웠어요(${e.message || e}).`);
+  }
+  return fallback('영상 화면에서 쓸 만한 장면을 찾지 못해 기본 후기 자막으로 채웠어요.');
+}
 
 // ── 작은 도구 ────────────────────────────────────────────
 const clean = (s) => String(s == null ? '' : s).replace(/\u00a0/g, ' ').replace(/[ \t]{2,}/g, ' ').trim();
@@ -283,7 +450,7 @@ async function resolveTextModel(apiKey) {
  * 제품 정보로 자막을 만듭니다.
  * @returns {{lines:string[], title:string, badge:string, via:string, siteText:string, siteNotice:string, blocked:boolean}}
  */
-export async function generateProductCopy({ name = '', url = '', notes = '', cuts = 6, onStatus = () => {} } = {}) {
+export async function generateProductCopy({ name = '', url = '', notes = '', cuts = 6, frames = null, clipNames = [], title = '', onStatus = () => {} } = {}) {
   const n = Math.max(1, Math.round(Number(cuts) || 1));
   const noteList = splitNotes(notes);
   let siteText = '';
@@ -297,20 +464,17 @@ export async function generateProductCopy({ name = '', url = '', notes = '', cut
     else if (!noteList.length) { blocked = true; siteNotice = SITE_BLOCKED_NOTICE; }
   }
 
-  if (!noteList.length && !siteText) {
-    // 재료가 하나도 없으면 지어내지 않고 멈춥니다.
-    return { lines: [], title: '', badge: '', via: 'none', siteText: '', siteNotice: siteNotice || '제품명과 특장점 메모를 먼저 적어 주세요.', blocked };
-  }
-
-  // 사이트 본문만 있는 경우 — 뽑아낸 제품 문구가 너무 적으면 지어내지 않고 메모를 요청합니다.
-  if (!noteList.length && siteText) {
-    const facts = collectProductFacts({ name, notes: [], siteText });
-    if (facts.features.length < 2 && facts.numbers.length < 1) {
-      return {
-        lines: [], title: '', badge: '', via: 'local+site', siteText, blocked: true,
-        siteNotice: '사이트에서 제품 특징을 거의 찾지 못했어요(사진·동영상 위주거나 차단된 페이지). 상세페이지의 주요 문구를 ‘특장점 메모’ 칸에 붙여넣어 주세요.',
-      };
-    }
+  // 재료가 없거나(제품명·사이트·메모 모두 비움 · 차단된 사이트) 본문에서 특징을 못 뽑았으면
+  // 멈추지 않고 올린 영상·사진 장면으로 이어갑니다. (v15c)
+  const baseFacts = collectProductFacts({ name, notes: noteList, siteText });
+  const thinSite = !noteList.length && !!siteText && baseFacts.features.length < 2 && baseFacts.numbers.length < 1;
+  if (!noteList.length && (!siteText || thinSite)) {
+    return await generateVisualCopy({
+      name, cuts: n, frames, clipNames, title,
+      siteNotice: thinSite ? VISUAL_THIN_HINT : siteNotice,
+      blocked: blocked || thinSite,
+      onStatus,
+    });
   }
 
   const s = loadAiSettings();
@@ -343,6 +507,7 @@ export async function generateProductCopy({ name = '', url = '', notes = '', cut
   }
 
   onStatus(noteList.length ? '메모 문장으로 자막을 배치하는 중…' : '사이트에서 뽑은 문장으로 자막을 배치하는 중…');
+  // 남는 칸은 기본 후기 문장으로 채워 자막이 비지 않게 합니다.
   const lines = buildLocalProductLines({ name, notes: noteList, siteText, cuts: n });
   const kw = extractKeywords({ title: name, body: `${noteList.join(' ')} ${siteText.slice(0, 800)}`, n: 2 });
   return {
