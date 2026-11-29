@@ -437,8 +437,9 @@ function drawClip(ctx, clip, local, alpha, tr = null, still = null) {
   const trDx = tr && tr.type === 'slide' ? (1 - trIn) * DESIGN_W : 0;
 
   if (!src) {
-    // 한 프레임도 아직 못 그린 경우(첫 로딩). 어두운 판을 덮지 않고 아무것도 그리지 않아
-    // 앞 컷·배경이 그대로 비치게 합니다 — 화면이 '사라지는' 느낌이 나지 않게.
+    // 한 프레임도 아직 못 그린 경우(첫 로딩). 재생 중에는 어두운 판을 덮지 않고 아무것도 그리지 않아
+    // 화면이 '사라지는' 느낌이 나지 않게 하고, 멈춰 있을 때만 안내 판을 보여 줍니다.
+    if (!state.playing) drawPlaceholder(ctx, '미디어를 불러오는 중…');
     noteStat('missing', clip, local);
     return;
   }
