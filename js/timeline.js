@@ -171,7 +171,8 @@ function layoutWidth() {
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
 function handleHtml() {
-  return '<i class="tl-h l" data-h="l"></i><i class="tl-h r" data-h="r"></i>';
+  return '<i class="tl-h l" data-h="l" role="separator" aria-label="시작 조절" title="끝을 끌어 시작 시각을 조절합니다"></i>'
+    + '<i class="tl-h r" data-h="r" role="separator" aria-label="끝 조절" title="끝을 끌면 뒤 블록이 밀리며 늘어납니다"></i>';
 }
 
 function isSel(d) {
