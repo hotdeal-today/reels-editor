@@ -423,6 +423,15 @@ function selectedTimes() {
     return seg ? { start: seg.start, end: seg.end } : null;
   }
   if (s.kind === 'voice') {
+    // 1:1을 끈 상태에서는 나레이션 블록만 따로 움직입니다(자막은 그대로).
+    if (!narrLinked()) {
+      const v = (p.audio.voice || []).find((x) => x.id === s.id);
+      if (!v) return null;
+      const l = voiceLay.get(v.id);
+      const st = l ? l.start : (Number(v.start) || 0);
+      const len = l ? l.played : (Number(v.duration) || 1);
+      return { start: round(st, 3), end: round(st + len, 3), own: true };
+    }
     const seg = segById(voiceSegId(s.id));
     return seg ? { start: seg.start, end: seg.end } : null;
   }
@@ -559,6 +568,15 @@ function applySelBar() {
   const start = Number(sEl.value);
   const end = Number(eEl.value);
   if (s.kind === 'seg' || s.kind === 'voice') {
+    // 1:1을 끈 나레이션은 이 블록만 따로
+    if (s.kind === 'voice' && !narrLinked()) {
+      const v = (state.project.audio.voice || []).find((x) => x.id === s.id);
+      if (!v) return;
+      if (Number.isFinite(start)) v.start = Math.max(0, round(start, 2));
+      if (Number.isFinite(end)) v.len = Math.max(0.1, round(end - (v.start || 0), 2));
+      afterEdit(['audio']);
+      return;
+    }
     const segId = s.kind === 'seg' ? s.id : voiceSegId(s.id);
     if (!segId) return;
     const cur = selectedTimes();
@@ -617,6 +635,11 @@ function nudgeSelected(delta) {
   const t = selectedTimes();
   if (!t) return;
   if (s.kind === 'seg' || s.kind === 'voice') {
+    if (s.kind === 'voice' && !narrLinked()) {
+      const v = (state.project.audio.voice || []).find((x) => x.id === s.id);
+      if (v) { v.start = Math.max(0, round((Number(v.start) || 0) + delta, 2)); afterEdit(['audio']); }
+      return;
+    }
     const segId = s.kind === 'seg' ? s.id : voiceSegId(s.id);
     if (segId) setSegmentTimes(segId, { move: t.start + delta });
     afterEdit(['text', 'audio']);
@@ -726,6 +749,25 @@ function applyDragMove(e) {
   const t = dragTimes(d, dt);
 
   if (d.kind === 'seg' || d.kind === 'voice') {
+    // 1:1을 끈 나레이션: 이 음성만 옮기고 길이를 조절합니다.
+    if (d.kind === 'voice' && !narrLinked()) {
+      const v = (state.project.audio.voice || []).find((x) => x.id === d.id);
+      if (!v) return;
+      const ownStart = Number(drag.t0) || 0;
+      const ownLen = Math.max(0.1, drag.t1 - drag.t0);
+      if (drag.mode === 'move') {
+        v.start = Math.max(0, snapSec(ownStart + dt));
+      } else if (drag.mode === 'start') {
+        const ns = Math.max(0, snapSec(ownStart + dt));
+        v.len = round(Math.max(0.1, ownStart + ownLen - ns), 2);
+        v.start = ns;
+      } else {
+        v.len = round(Math.max(0.1, snapSec(drag.t1 + dt) - (Number(v.start) || 0)), 2);
+      }
+      paint();
+      showTip(drag.el, `${(Number(v.start) || 0).toFixed(2)} ~ ${((Number(v.start) || 0) + (Number(v.len) || ownLen)).toFixed(2)}\ucd08`);
+      return;
+    }
     const segId = d.kind === 'seg' ? d.id : voiceSegId(d.id);
     if (!segId) return;
     if (drag.mode === 'move') setSegmentTimes(segId, { move: t.start });
