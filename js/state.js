@@ -110,7 +110,7 @@ export function defaultProject() {
     audio: { narration: null, bgm: null, sfx: [], customSfx: [], voice: [], narrRate: 1, narrVoice: '' },
     // 자막·나레이션 1:1 연동 (기본 ON) — 자막을 옮기거나 길이를 바꾸면 나레이션도 같이 따라갑니다.
     linkNarr: true,
-    // 우측 상단 광고 고지 (제휴·광고 글에는 늘 필요합니다 — 2번 탭에서 끌 수 있습니다)
+    // 우측 상단 광고 고지 (기본 꺼짐 · 2번 탭에서 켜고 문구를 고릅니다. 제품 자동 만들기는 자동으로 켬)
     ad: JSON.parse(JSON.stringify(AD_DEFAULT)),
     // 제품 정보(자막 생성 재료) — 앱을 닫았다 열어도 남습니다.
     product: { name: '', url: '', notes: '' },
