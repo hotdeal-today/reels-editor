@@ -1,5 +1,5 @@
 // render.js — 9:16 프레임 합성 (미리보기·내보내기 공용)
-import { state, getAsset, locate, clipDur, mosaicOf, kfOf, clipIsContain } from './state.js';
+import { state, getAsset, locate, clipDur, mosaicOf, kfOf, clipIsContain, totalDuration } from './state.js';
 import { videoFor, imageFor } from './media.js';
 import { clamp, hexToRgba } from './util.js';
 import { gradeOf, motionCam, transitionDur, easeOut, textAnimState, textAnimOf } from './fx.js';
@@ -554,6 +554,56 @@ function drawGradeOverlay(ctx, grade) {
   }
 }
 
+/**
+ * 우측 상단 광고 고지 — 미리보기·MP4·썸네일이 모두 이 함수 하나로 그립니다.
+ * 흰색 작은 글자를 안전 여백 안 오른쪽 위에 고정합니다(배경 박스는 선택).
+ */
+export function drawAdNotice(ctx, t) {
+  const p = state.project;
+  const ad = p && p.ad;
+  if (!ad || !ad.on) return;
+  const text = String(ad.text == null ? '광고' : ad.text).trim();
+  if (!text) return;
+  const dur = totalDuration();
+  if (dur <= 0.01) return;
+  const start = Math.max(0, Number(ad.start) || 0);
+  const end = Number(ad.end) > 0 ? Math.min(dur, Number(ad.end)) : dur;
+  if (t < start - 1e-6 || t >= end - 1e-6) return;
+
+  const size = clamp(Number(ad.size) || 30, 12, 120);
+  const opacity = clamp(Number(ad.opacity == null ? 88 : ad.opacity) / 100, 0, 1);
+  const mx = clamp(Number(ad.mx == null ? 36 : ad.mx), 0, 500);
+  const my = clamp(Number(ad.my == null ? 44 : ad.my), 0, 900);
+  const bg = ad.bg || {};
+
+  ctx.save();
+  ctx.globalAlpha = opacity;
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'top';
+  ctx.font = `700 ${size}px "Noto Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif`;
+  const w = ctx.measureText(text).width;
+  const x = DESIGN_W - mx;
+  const y = my;
+  if (bg.on) {
+    const padX = clamp(Number(bg.padX) || 8, 0, 80);
+    const padY = clamp(Number(bg.padY) || 4, 0, 60);
+    ctx.save();
+    ctx.globalAlpha = opacity * clamp((Number(bg.opacity == null ? 40 : bg.opacity)) / 100, 0, 1);
+    ctx.fillStyle = bg.color || '#000000';
+    roundRect(ctx, x - w - padX, y - padY, w + padX * 2, size * 1.16 + padY * 2, Number(bg.radius) || 6);
+    ctx.fill();
+    ctx.restore();
+  }
+  // 어떤 화면 위에서도 읽히도록 얆은 그림자만 (영상 자체를 가리지 않습니다)
+  ctx.shadowColor = 'rgba(0,0,0,.55)';
+  ctx.shadowBlur = 8;
+  ctx.shadowOffsetX = 0;
+  ctx.shadowOffsetY = 2;
+  ctx.fillStyle = ad.color || '#ffffff';
+  ctx.fillText(text, x, y);
+  ctx.restore();
+}
+
 /** 프레임 한 장 그리기. 캔버스 크기는 어떤 값이든 1080x1920 좌표계로 변환됩니다. */
 export function renderFrame(ctx, t, opts = {}) {
   const canvas = ctx.canvas;
@@ -616,6 +666,8 @@ export function renderFrame(ctx, t, opts = {}) {
   // 가이드(점선·위치 안내)는 미리보기에서만. 블러 박스를 끄는 동안에도 보여 줍니다.
   // MP4·캐러셀·썸네일 내보내기는 renderFrame(ctx, t)로 가이드 없이 그립니다.
   if (opts.guide && (guideOn || mosaicDragging)) drawMosaicGuide(ctx);
+  // 우측 상단 광고 고지 — 미리보기·MP4가 똑같이 그립니다.
+  drawAdNotice(ctx, clamp(t, 0, Math.max(0, totalDuration() - 0.0001)));
   ctx.restore();
 }
 

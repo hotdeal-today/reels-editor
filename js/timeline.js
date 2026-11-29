@@ -4,14 +4,16 @@
 //  · 자막 블록을 옮기면 그 구간 나레이션도 똑같이 따라갑니다(1:1 연동, 기본 ON).
 //  · 배율은 0.25×~16× (슬라이더·−/＋·맞춤·Ctrl+휠) 로 0.1초 편집이 가능할 만큼 확대됩니다.
 import { $, clamp, emit, round } from './util.js';
-import { state, clipDur, clipStart, totalDuration, getAsset, persist } from './state.js';
+import { state, clipDur, clipStart, totalDuration, getAsset, persist, locate } from './state.js';
 import { sfxDuration, sfxName } from './audio.js';
 import { planVoiceLayout } from './voicelayout.js';
 import { voiceIsStale } from './narration.js';
-import { setSegmentTimes, snapSec, segById, narrLinked, setNarrLink, setClipDuration } from './linkage.js';
+import { setSegmentTimes, snapSec, segById, narrLinked, setNarrLink, setClipDuration, moveClipOrder } from './linkage.js';
+import { moveClipTo } from './ripple.js';
+import { splitAtPlayhead } from './splitter.js';
 import { seek } from './player.js';
 
-const TRACKS = ['clips', 'title', 'badge', 'subtitle', 'narration', 'bgm', 'sfx'];
+const TRACKS = ['clips', 'title', 'badge', 'notice', 'subtitle', 'narration', 'bgm', 'sfx'];
 const ZMIN = 0.25;
 const ZMAX = 16;
 
@@ -33,8 +35,13 @@ export function initTimeline() {
     <div class="tl-top">
       <b>타임라인</b>
       <span id="tlInfo">클립 0개 · 0.0초</span>
-      <span class="tl-help">블록을 끌어 이동 · 양 끝을 끌어 0.1초 조절</span>
+      <span class="tl-help">블록 오른쪽 끝을 끌면 뒤 블록이 밀리며 늘어납니다</span>
       <span class="grow"></span>
+      <div class="tl-tools">
+        <button class="btn tiny" id="tlSplit" type="button" title="재생헤드(빨간 바) 위치에서 선택한 컷을 앞/뒤로 자릅니다 (S)">✂ 분할</button>
+        <button class="tl-zbtn tl-order" id="tlOrderPrev" type="button" title="선택한 컷을 앞으로">◀</button>
+        <button class="tl-zbtn tl-order" id="tlOrderNext" type="button" title="선택한 컷을 뒤로">▶</button>
+      </div>
       <div class="tl-zoom">
         <span>배율</span>
         <button class="tl-zbtn" id="tlZout" type="button" title="축소">−</button>
@@ -62,6 +69,7 @@ export function initTimeline() {
         <div class="tl-label t-clips">클립</div>
         <div class="tl-label t-title">제목</div>
         <div class="tl-label t-badge">배지</div>
+        <div class="tl-label t-ad">고지</div>
         <div class="tl-label t-sub">자막</div>
         <div class="tl-label t-audio">나레이션</div>
         <div class="tl-label t-bgm">BGM</div>
@@ -86,6 +94,9 @@ export function initTimeline() {
   $('#tlZin').addEventListener('click', () => setZoom(state.tlZoom * 1.5));
   $('#tlZout').addEventListener('click', () => setZoom(state.tlZoom / 1.5));
   $('#tlFit').addEventListener('click', () => setZoom(1));
+  $('#tlSplit').addEventListener('click', () => runSplit());
+  $('#tlOrderPrev').addEventListener('click', () => runOrder(-1));
+  $('#tlOrderNext').addEventListener('click', () => runOrder(1));
   $('#tlSelLink').addEventListener('change', (e) => {
     setNarrLink(e.target.checked);
     persist();
@@ -219,6 +230,15 @@ export function renderTimeline() {
     }).join('');
   }
 
+  // 광고 고지 (우측 상단 표기)
+  const adTrack = trackEl('notice');
+  const ad = p && p.ad;
+  if (adTrack) {
+    adTrack.innerHTML = ad && ad.on && dur > 0
+      ? `<div class="tl-block notice${isSel({ kind: 'notice', id: 'ad' }) ? ' sel' : ''}" data-kind="notice" data-id="ad"><span class="lbl">${esc(ad.text || '광고')}</span>${handleHtml()}</div>`
+      : '';
+  }
+
   // 나레이션 (전체 파일 + 구간 음성)
   const nTrack = trackEl('narration');
   const nar = p && p.audio.narration;
@@ -288,6 +308,13 @@ function geomOf(d) {
     if (!n || n.on === false) return null;
     return { left: (n.start || 0) * pps, width: Math.max(6, (n.duration || 2) * pps) };
   }
+  if (d.kind === 'notice') {
+    const ad = p.ad;
+    if (!ad || !ad.on || dur <= 0) return null;
+    const start = Math.max(0, Number(ad.start) || 0);
+    const end = Number(ad.end) > 0 ? Math.min(dur, Number(ad.end)) : dur;
+    return { left: start * pps, width: Math.max(8, (end - start) * pps) };
+  }
   if (d.kind === 'bgm') {
     const b = p.audio.bgm;
     if (!b || dur <= 0) return null;
@@ -355,7 +382,7 @@ function xToTime(clientX) {
 }
 
 // ── 선택 ────────────────────────────────────────────────
-const KIND_LABEL = { clip: '클립', seg: '자막', voice: '나레이션', narration: '나레이션 파일', bgm: 'BGM', sfx: '효과음' };
+const KIND_LABEL = { clip: '클립', seg: '자막', voice: '나레이션', narration: '나레이션 파일', bgm: 'BGM', sfx: '효과음', notice: '고지' };
 const KEY_LABEL = { title: '제목', badge: '배지', subtitle: '자막' };
 
 function selectBlock(d, { focus = false } = {}) {
@@ -414,6 +441,12 @@ function selectedTimes() {
     if (!b) return null;
     const end = Number(b.end) > 0 ? Number(b.end) : totalDuration();
     return { start: Number(b.start) || 0, end };
+  }
+  if (s.kind === 'notice') {
+    const ad = p.ad;
+    if (!ad) return null;
+    const end = Number(ad.end) > 0 ? Number(ad.end) : totalDuration();
+    return { start: Math.max(0, Number(ad.start) || 0), end };
   }
   if (s.kind === 'sfx') {
     const it = (p.audio.sfx || []).find((x) => x.id === s.id);
@@ -480,6 +513,42 @@ export function updateSelBar() {
 
 let lastSelKey = null;
 
+/** 선택한 컷(없으면 재생헤드가 지나는 컷) */
+function selectedClipIndex() {
+  const s = state.tlSel;
+  if (s && s.kind === 'clip' && s.index != null) return Number(s.index);
+  const loc = locate(state.time);
+  return loc ? loc.index : null;
+}
+
+/** ✂ 분할 — 재생헤드 위치에서 컷을 앞/뒤 두 개로 */
+async function runSplit() {
+  const p = state.project;
+  if (!p || !p.clips.length) { emit('toast', { msg: '먼저 사진이나 영상을 추가하세요.', type: 'err' }); return; }
+  const r = await splitAtPlayhead(state.time);
+  if (!r.ok) { emit('toast', { msg: r.msg || '자를 수 없습니다.', type: 'err' }); return; }
+  state.sel.clip = r.newIndex;
+  state.tlSel = { kind: 'clip', id: null, key: null, index: r.newIndex };
+  renderTimeline();
+  emit('project', { panels: ['clips', 'text', 'audio'], select: false });
+  emit('toast', { msg: `${r.index + 1}번 컷을 ${r.index + 1}·${r.newIndex + 1}번으로 나눴습니다.${r.audioNote || ''}`, type: 'ok' });
+}
+
+/** ◀ ▶ — 선택한 컷을 앞/뒤로 (시작 초는 순서에서 자동 계산) */
+function runOrder(dir) {
+  const p = state.project;
+  if (!p || !p.clips.length) { emit('toast', { msg: '먼저 사진이나 영상을 추가하세요.', type: 'err' }); return; }
+  const i = selectedClipIndex();
+  if (i == null) { emit('toast', { msg: '타임라인에서 옮길 컷을 먼저 눌러 주세요.' }); return; }
+  const j = moveClipOrder(i, dir);
+  if (j < 0) { emit('toast', { msg: dir < 0 ? '이미 첫 번째 컷입니다.' : '이미 마지막 컷입니다.' }); return; }
+  state.sel.clip = j;
+  state.tlSel = { kind: 'clip', id: null, key: null, index: j };
+  renderTimeline();
+  emit('project', { panels: ['clips', 'text', 'audio'], select: false });
+  emit('toast', { msg: `클립을 ${j + 1}번째로 옮겼습니다 — 시작 초도 다시 계산했습니다.`, type: 'ok' });
+}
+
 /** 블록 시간 바의 숫자 칸 → 모델 반영 */
 function applySelBar() {
   const s = state.tlSel;
@@ -522,6 +591,15 @@ function applySelBar() {
     afterEdit(['audio']);
     return;
   }
+  if (s.kind === 'notice') {
+    const ad = state.project.ad;
+    if (!ad) return;
+    const dur = Math.max(0.1, totalDuration());
+    if (Number.isFinite(start)) ad.start = clamp(round(start, 2), 0, dur - 0.1);
+    if (Number.isFinite(end)) ad.end = clamp(round(end, 2), (ad.start || 0) + 0.1, dur);
+    afterEdit([]);
+    return;
+  }
   if (s.kind === 'sfx') {
     const it = (state.project.audio.sfx || []).find((x) => x.id === s.id);
     if (!it) return;
@@ -558,6 +636,13 @@ function nudgeSelected(delta) {
     if (!it) return;
     it.t = Math.max(0, round((it.t || 0) + delta, 2));
     afterEdit(['audio']);
+  } else if (s.kind === 'notice') {
+    const ad = state.project.ad;
+    if (!ad) return;
+    const dur = Math.max(0.1, totalDuration());
+    ad.start = clamp(round((ad.start || 0) + delta, 2), 0, dur - 0.1);
+    if (Number(ad.end) > 0) ad.end = clamp(round(Number(ad.end) + delta, 2), ad.start + 0.1, dur);
+    afterEdit([]);
   } else if (s.kind === 'clip') {
     const i = Number(s.index);
     if (i > 0 || delta < 0) moveClipBy(i, delta);
@@ -595,8 +680,11 @@ function onPointerDown(e) {
     };
     blockEl.classList.add('drag');
     document.body.classList.add('tl-dragging');
+    // 터치에서도 끌기가 쫭득하게: 포인터를 블록에 붙잡아 둡니다(화면 밖으로 나가도 계속 추적).
+    try { blockEl.setPointerCapture(e.pointerId); } catch (err) { /* 무시 */ }
     window.addEventListener('pointermove', onDragMove);
     window.addEventListener('pointerup', onDragUp, { once: true });
+    window.addEventListener('pointercancel', onDragUp, { once: true });
     e.preventDefault();
     return;
   }
@@ -607,12 +695,12 @@ function onPointerDown(e) {
   e.preventDefault();
 }
 
-/** 왼쪽 끝/오른쪽 끝/이동 판정 (핸들 8px) */
+/** 왼쪽 끝/오른쪽 끝/이동 판정 (핸들 손가락·마우스 모두 10~14px) */
 function edgeMode(e, el) {
   const h = e.target.closest('.tl-h');
   if (h) return h.dataset.h === 'l' ? 'start' : 'end';
   const r = el.getBoundingClientRect();
-  const edge = Math.min(9, Math.max(5, r.width / 3));
+  const edge = Math.min(14, Math.max(6, r.width * 0.4));
   if (e.clientX - r.left <= edge) return 'start';
   if (r.right - e.clientX <= edge) return 'end';
   return 'move';
@@ -691,6 +779,23 @@ function applyDragMove(e) {
     const st = Number(b.start) || 0;
     const en = Number(b.end) > 0 ? Number(b.end) : totalDuration();
     showTip(drag.el, `${st.toFixed(2)} ~ ${en.toFixed(2)}초 · ${(en - st).toFixed(2)}초`);
+  } else if (d.kind === 'notice') {
+    const ad = state.project.ad;
+    if (!ad) return;
+    const dur = totalDuration();
+    if (drag.mode === 'move') {
+      const shift = clamp(snapSec(drag.t0 + dt) - drag.t0, -drag.t0, Math.max(0, dur - drag.t1));
+      ad.start = round(drag.t0 + shift, 2);
+      ad.end = round(drag.t1 + shift, 2);
+    } else if (drag.mode === 'start') {
+      ad.start = clamp(snapSec(drag.t0 + dt), 0, drag.t1 - 0.1);
+    } else {
+      ad.end = clamp(snapSec(drag.t1 + dt), (ad.start || 0) + 0.1, dur);
+    }
+    paint();
+    const st = Number(ad.start) || 0;
+    const en = Number(ad.end) > 0 ? Number(ad.end) : totalDuration();
+    showTip(drag.el, `${st.toFixed(2)} ~ ${en.toFixed(2)}초 · ${(en - st).toFixed(2)}초`);
   } else if (d.kind === 'sfx') {
     const it = (state.project.audio.sfx || []).find((x) => x.id === d.id);
     if (!it) return;
@@ -757,11 +862,12 @@ function onDragUp() {
     const p = state.project;
     const from = Number(d.index);
     if (reorder !== from && reorder >= 0 && reorder < p.clips.length) {
-      const [c] = p.clips.splice(from, 1);
-      p.clips.splice(reorder, 0, c);
-      state.sel.clip = reorder;
-      state.tlSel = { kind: 'clip', index: reorder };
-      emit('toast', { msg: `클립을 ${reorder + 1}번째로 옮겼습니다.` });
+      const j = moveClipTo(from, reorder);
+      if (j >= 0) {
+        state.sel.clip = j;
+        state.tlSel = { kind: 'clip', id: null, key: null, index: j };
+        emit('toast', { msg: `클립을 ${j + 1}번째로 옮겼습니다.` });
+      }
     }
   }
   if (!changed) { renderTimeline(); return; }

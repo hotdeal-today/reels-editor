@@ -345,6 +345,8 @@ export async function buildMix(duration) {
     const buf = await decodeAudio(item.assetId);
     if (!buf) continue;
     voiceBufs.set(item.id, buf);
+    // 진짜 오디오 길이를 기록해 둡니다 — 다음부터는 이 값으로 '음성이 더 길다'를 판단합니다.
+    if (!(Number(item.audioDur) > 0)) item.audioDur = Math.round(buf.duration * 100) / 100;
     if (!(Number(item.duration) > 0)) item.duration = Math.round(buf.duration * 100) / 100;
     if (item.lead == null || item.tail == null) {
       const q = measureSilence(buf);

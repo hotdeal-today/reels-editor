@@ -5,6 +5,7 @@ import { renderFrame } from './render.js';
 import { buildMix, audioCtx } from './audio.js';
 import { videoFor, seekVideo, waitVideoReady, allVideoEls } from './media.js';
 import { stopAllSpeech } from './tts.js';
+import { fitNarrationToSegments } from './narration.js';
 
 const canvas = $('#preview');
 const ctx = canvas.getContext('2d', { alpha: false });
@@ -97,6 +98,9 @@ export function updatePlayButton() {
 }
 
 export async function play() {
+  // 재생 직전에 '음성이 자막보다 긴 구간'을 음성 끝까지 늘려 둡니다 — 재생 중에 말이 끊기지 않게.
+  const fit = fitNarrationToSegments({ pad: 0.06 });
+  if (fit.grew) emit('project', { panels: [], select: false });
   const dur = totalDuration();
   if (dur <= 0.01) { emit('need:media'); return; }
   if (state.playing || starting) return;

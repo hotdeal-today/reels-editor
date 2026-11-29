@@ -6,6 +6,7 @@ import { buildMix } from './audio.js';
 import { videoFor, seekVideo, waitVideoReady } from './media.js';
 import { clamp } from './util.js';
 import { transitionDur } from './fx.js';
+import { fitNarrationToSegments } from './narration.js';
 
 const VIDEO_CANDIDATES = [
   { codec: 'avc1.640028', mux: 'avc', label: 'H.264 High' },
@@ -263,6 +264,9 @@ export async function exportVideo(opts) {
     width = 1080, height = 1920, fps = 30, bitrate = 8000000,
     realtime = false, onProgress = () => {}, onLog = () => {},
   } = opts || {};
+  // 내보내기 직전에 '음성이 자막보다 긴 구간'을 음성 끝까지 늘려 둡니다 — MP4에서도 말이 끊기지 않게.
+  const grow = fitNarrationToSegments({ pad: 0.06 });
+  if (grow.grew) onLog(`나레이션이 긴 ${grow.grew}구간의 자막·컷을 음성 끝까지 늘렸습니다 (+${(grow.added || 0).toFixed(2)}초).`);
   const duration = totalDuration();
   if (duration <= 0.05) throw new Error('먼저 사진이나 영상을 추가하세요.');
 

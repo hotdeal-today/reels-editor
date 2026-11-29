@@ -15,6 +15,7 @@ import { importAudioFile } from './media.js';
 import { loadAiSettings, saveAiSettings, listModels, pickModels, TTS_MODEL_CANDIDATES } from './gemini.js';
 import { clamp, round } from './util.js';
 import { planSummary, voiceContent, LAYOUT_GAP } from './voicelayout.js';
+import { fitSegmentsToVoices as fitSegmentsToVoicesRaw } from './ripple.js';
 import { chooseCutPoints, sliceBuffer, concatBuffers, encodeWav } from './voicesplit.js';
 
 export const NARR_RATE_MIN = 0.5;
@@ -115,8 +116,7 @@ export function syncNarrationToSegments({ prune = true, forget = false } = {}) {
     const at = round(seg.start, 2);
     const len = round(Math.max(0.1, (Number(seg.end) || 0) - (Number(seg.start) || 0)), 2);
     if (Math.abs((Number(v.start) || 0) - at) > 0.0001) { v.start = at; changed++; }
-    if (Math.abs((Number(v.duration) || 0) - len) > 0.0001) { v.duration = len; changed++; }
-    anchored++;
+    if (Math.abs((Number(v.duration) || 0) - len) > 0.0001) { v.duration = len; changed++; }    anchored++;
   }
   if (changed || removed) { mixDirty(); persist(); }
   return { changed, removed, anchored };
@@ -164,6 +164,20 @@ export function tightSegments() {
     if (need > slot + 0.05) out.push({ segId: s.id, voiceId: v.id, need: round(need, 2), slot: round(slot, 2), over: round(need - slot, 2) });
   }
   return out;
+}
+
+/**
+ * 음성이 자막보다 긴 구간을 음성 끝까지 늘립니다(리플) — 화면에서 '음성에 맞추기'·재생·내보내기 직전에 부릅니다.
+ * @returns {{grew:number, added:number}}
+ */
+export function fitNarrationToSegments(opts = {}) {
+  const r = fitSegmentsToVoicesRaw(opts);
+  if (r.grew) {
+    syncNarrationToSegments({ prune: false });
+    mixDirty();
+    persist();
+  }
+  return r;
 }
 
 /**
@@ -417,8 +431,10 @@ export async function buildNarration({ mode = 'sync', segIds = null, voice = nul
         kind: 'tts', voiceName: chosen, text: lines[i],
       });
     }
-    // 5) 배속은 고정이므로 컷 길이를 음성에 맞춥니다.
+    // 5) 배속은 고정이므로 컷을 음성 길이에 맞춥니다.
     const fit = fitCutsToVoice();
+    // 컷으로 못 늘린 경우(영상 원본이 짧음 등)에는 자막·컷을 음성 끝까지 리플로 늘립니다.
+    const grow = fitSegmentsToVoicesRaw({ pad: LAYOUT_GAP + 0.02 });
     syncNarrationToSegments({ prune: false });
     mixDirty();
     persist();
@@ -426,7 +442,8 @@ export async function buildNarration({ mode = 'sync', segIds = null, voice = nul
     return {
       ok: targets.length, fail: 0, lastErr: '', total: targets.length, cleared, voice: chosen,
       split: true, pieces: targets.length, calls: chunks.length, narrationOff: narrationWasOn,
-      fitted: fit.grew, added: fit.added, overlaps: sum.overlaps, rateSpread: sum.rateSpread,
+      fitted: fit.grew, added: round(fit.added + (grow.added || 0), 2), grew: grow.grew,
+      overlaps: sum.overlaps, rateSpread: sum.rateSpread, trimmed: sum.trimmed,
     };
   }
 

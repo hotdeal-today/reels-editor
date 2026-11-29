@@ -1,10 +1,10 @@
 // panels/text.js — 탭2: 제목 · 배지 · 자막
 import { $, $$, clamp, emit, uid, escapeHtml, isFontFile } from '../util.js';
-import { state, TEXT_KEYS, TEXT_LABEL, defaultStyle, totalDuration, activeSegment, persist, mixDirty, posLinked, setPosLink, applyTextPos, applyPosAllSegments } from '../state.js';
+import { state, TEXT_KEYS, TEXT_LABEL, defaultStyle, totalDuration, activeSegment, persist, mixDirty, posLinked, setPosLink, applyTextPos, applyPosAllSegments, AD_DEFAULT } from '../state.js';
 import { syncNarrationToSegments, cleanNarrationTrack, voiceFor, voiceIsStale } from '../narration.js';
 import { setSegmentTimes, narrLinked, growSegmentToVoice } from '../linkage.js';
 import { fontOptionsHtml, allFonts, addCustomFont, ensureFont, fontInfo } from '../fonts.js';
-import { seek } from '../player.js';
+import { seek, requestRender } from '../player.js';
 import { PALETTE, PRESETS } from '../presets.js';
 import { TEXT_ANIMS } from '../fx.js';
 
@@ -47,6 +47,11 @@ export function initTextPanel(el) {
     </div>
 
     <div class="sec">
+      <div class="sec-head">🏷 우측 상단 고지 <span class="count">광고 표기</span></div>
+      <div class="card" id="adCard"></div>
+    </div>
+
+    <div class="sec">
       <div class="sec-head">구간 제목·배지·자막 <span class="count" id="segCount"></span><span class="grow"></span>
         <button class="btn tiny" id="addSegBtn" type="button">+ 구간 추가</button>
       </div>
@@ -66,6 +71,11 @@ export function initTextPanel(el) {
   segList = $('#segList', pane);
   fontPicker = $('#fontPicker', pane);
   syncPosLinkUI();
+  renderAdCard();
+  const adCardEl = $('#adCard', pane);
+  adCardEl.addEventListener('input', onAdInput);
+  adCardEl.addEventListener('change', onAdInput);
+  adCardEl.addEventListener('click', onAdClick);
 
   $('#addFontBtn', pane).addEventListener('click', () => fontPicker.click());
   fontPicker.addEventListener('change', async () => {
@@ -171,6 +181,102 @@ export function initTextPanel(el) {
   renderPresets();
   renderStyleCard();
   renderSegments();
+}
+
+export function renderAdCard() {
+  const box = $('#adCard', pane);
+  if (!box) return;
+  const p = state.project;
+  const ad = { ...AD_DEFAULT, ...(p.ad || {}), bg: { ...AD_DEFAULT.bg, ...((p.ad && p.ad.bg) || {}) } };
+  const chips = ['광고', '유료광고', '협찬', '제휴'];
+  box.innerHTML = `
+    <label class="switch" style="margin:0 0 7px"><input type="checkbox" data-ad="on" ${ad.on ? 'checked' : ''}> 우측 상단에 고지 표시</label>
+    <div class="row">
+      <label>문구</label>
+      <input type="text" class="grow" data-ad="text" value="${escapeHtml(ad.text || '광고')}" maxlength="12" placeholder="광고">
+    </div>
+    <div class="seg-btns" style="margin:0 0 7px">
+      ${chips.map((c) => `<button type="button" data-adchip="${c}" class="${ad.text === c ? 'on' : ''}">${c}</button>`).join('')}
+    </div>
+    <div class="row">
+      <label>글자 크기</label>
+      <input type="range" class="grow" data-ad="size" min="14" max="90" step="1" value="${ad.size}">
+      <span class="val" data-adval="size">${ad.size}px</span>
+    </div>
+    <div class="row">
+      <label>투명도</label>
+      <input type="range" class="grow" data-ad="opacity" min="20" max="100" step="1" value="${ad.opacity}">
+      <span class="val" data-adval="opacity">${ad.opacity}%</span>
+    </div>
+    <div class="row">
+      <label>오른쪽 여백</label>
+      <input type="range" class="grow" data-ad="mx" min="0" max="300" step="2" value="${ad.mx}">
+      <span class="val" data-adval="mx">${ad.mx}px</span>
+    </div>
+    <div class="row">
+      <label>위 여백</label>
+      <input type="range" class="grow" data-ad="my" min="0" max="400" step="2" value="${ad.my}">
+      <span class="val" data-adval="my">${ad.my}px</span>
+    </div>
+    <div class="row">
+      <label>배경 박스</label>
+      <label class="switch"><input type="checkbox" data-ad="bg.on" ${ad.bg.on ? 'checked' : ''}> 사용</label>
+      <span class="grow"></span>
+      <button class="btn tiny ghost" data-adact="reset" type="button">기본값</button>
+    </div>
+    <div class="sec-note" style="margin:6px 0 0">
+      <b>흰색 작은 글자</b>로 안전 여백 안 오른쪽 위에 고정됩니다 — 미리보기·MP4·썸네일이 모두 똑같이 그립니다.
+      타임라인의 <b>고지</b> 블록을 끌면 보이는 구간을 바꿀 수 있습니다(기본: 영상 끝까지).
+    </div>`;
+}
+
+function onAdInput(e) {
+  const t = e.target;
+  const key = t.dataset.ad;
+  if (!key) return;
+  const p = state.project;
+  if (!p) return;
+  p.ad = { ...AD_DEFAULT, ...(p.ad || {}), bg: { ...AD_DEFAULT.bg, ...((p.ad && p.ad.bg) || {}) } };
+  const ad = p.ad;
+  let val;
+  if (t.type === 'checkbox') val = t.checked;
+  else if (t.type === 'range' || t.type === 'number') val = Number(t.value);
+  else val = t.value;
+  if (key === 'bg.on') { ad.bg = { ...ad.bg, on: val }; }
+  else if (key === 'text') { ad.text = String(val || '').slice(0, 12); }
+  else ad[key] = val;
+  const label = pane.querySelector(`[data-adval="${key}"]`);
+  if (label) label.textContent = key === 'opacity' ? `${ad[key]}%` : `${ad[key]}px`;
+  persist();
+  emit('project', { panels: [], select: false });
+  requestRender();
+}
+
+function onAdClick(e) {
+  const chip = e.target.closest('[data-adchip]');
+  if (chip) {
+    const p = state.project;
+    if (!p) return;
+    p.ad = { ...AD_DEFAULT, ...(p.ad || {}), bg: { ...AD_DEFAULT.bg, ...((p.ad && p.ad.bg) || {}) } };
+    p.ad.text = chip.dataset.adchip;
+    p.ad.on = true;
+    renderAdCard();
+    persist();
+    emit('project', { panels: [], select: false });
+    requestRender();
+    return;
+  }
+  const act = e.target.closest('[data-adact]')?.dataset.adact;
+  if (act === 'reset') {
+    const p = state.project;
+    if (!p) return;
+    p.ad = JSON.parse(JSON.stringify(AD_DEFAULT));
+    renderAdCard();
+    persist();
+    emit('project', { panels: [], select: false });
+    requestRender();
+    emit('toast', { msg: '고지를 기본값(광고 · 우측 상단)으로 되돌렸습니다.' });
+  }
 }
 
 function syncPosLinkUI() {
@@ -595,5 +701,6 @@ export function refreshTextPanel() {
   renderFonts();
   syncPosLinkUI();
   renderStyleCard();
+  renderAdCard();
   renderSegments();
 }

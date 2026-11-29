@@ -10,6 +10,8 @@ import { syncNarrationToSegments, buildNarration, narrationReport } from '../nar
 import { generateProductCopy, SITE_BLOCKED_NOTICE } from '../productcopy.js';
 import { applyCaptions } from '../productreel.js';
 import { loadAiSettings } from '../gemini.js';
+import { splitAtPlayhead } from '../splitter.js';
+import { moveClipOrder, moveClipTo } from '../ripple.js';
 import {
   MOTIONS, MOTION_SHORT, TRANSITIONS, GRADES, TEXT_ANIMS,
   autoAssignMotions, transitionDur, textAnimOf,
@@ -106,8 +108,10 @@ export function initClipsPanel(el) {
 
     <div class="sec" style="margin-top:14px">
       <div class="sec-head">클립 <span class="count" id="clipCount">0개</span><span class="grow"></span>
+        <button class="btn tiny" id="clipSplitBtn" type="button" title="재생헤드 위치에서 선택한 컷을 앞/뒤 두 개로 자릅니다">✂ 분할</button>
         <button class="btn tiny" id="clipAddBtn" type="button">+ 추가</button>
       </div>
+      <div class="sec-note" style="margin:-2px 0 7px">컷을 누르면 선택됩니다. <b>✂ 분할</b>은 미리보기 재생헤드(빨간 바) 위치에서 자르고, 각 줄의 <b>◀ ▶</b>는 앞뒤 순서를 바꿉니다(시작 초는 순서에서 바로 다시 계산).</div>
       <div class="clip-list" id="clipList"></div>
     </div>
 
@@ -141,6 +145,7 @@ export function initClipsPanel(el) {
 
   $('#dropZone', pane).addEventListener('click', () => picker.click());
   $('#clipAddBtn', pane).addEventListener('click', () => picker.click());
+  $('#clipSplitBtn', pane).addEventListener('click', () => runClipSplit());
   picker.addEventListener('change', async () => {
     const files = Array.from(picker.files || []);
     picker.value = '';
@@ -747,6 +752,23 @@ function runAutoFit(target) {
   }
 }
 
+/** ✂ 분할 — 재생헤드 위치에서 지금 선택한 컷을 앞/뒤 두 개로 */
+async function runClipSplit() {
+  const p = state.project;
+  if (!p || !p.clips.length) { emit('toast', { msg: '먼저 사진이나 영상을 추가하세요.', type: 'err' }); return; }
+  const r = await splitAtPlayhead(state.time);
+  if (!r.ok) {
+    emit('toast', { msg: r.msg || '자를 수 없습니다.', type: 'err' });
+    return;
+  }
+  state.sel.clip = r.newIndex;
+  ensureSegments();
+  mixDirty();
+  emit('project', { panels: ['clips', 'text', 'audio'], select: true });
+  renderList(); renderDetail(); renderSceneTable();
+  emit('toast', { msg: `${r.index + 1}번 컷을 ${r.index + 1}·${r.newIndex + 1}번으로 나눴습니다.${r.audioNote || ''}`, type: 'ok' });
+}
+
 export function renderList() {
   if (!listEl) return;
   const p = state.project;
@@ -769,8 +791,8 @@ export function renderList() {
         <small>${fmtSec(clipDur(c))}${speedTxt}${motion}</small>
       </div>
       <div class="clip-acts">
-        <button data-act="up" title="위로">↑</button>
-        <button data-act="down" title="아래로">↓</button>
+        <button data-act="up" title="앞으로 (순서 바꾸기)">◀</button>
+        <button data-act="down" title="뒤로 (순서 바꾸기)">▶</button>
         <button data-act="dup" title="복제">⧉</button>
         <button data-act="replace" title="교체">⟳</button>
         <button data-act="del" class="del" title="삭제">✕</button>
@@ -952,6 +974,7 @@ export function renderDetail() {
       <div class="row">
         <label>파일</label>
         <span class="grow" style="font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(clip.name || '')}</span>
+        <button class="btn tiny" data-act="split" type="button" title="재생헤드 위치에서 이 컷을 두 개로 자릅니다">✂ 분할</button>
         <button class="btn tiny" data-act="replace" type="button">교체</button>
       </div>
       ${isVideo ? `
@@ -1121,11 +1144,11 @@ function onListClick(e) {
     return;
   }
   if (act === 'up' && i > 0) {
-    [clips[i - 1], clips[i]] = [clips[i], clips[i - 1]];
-    state.sel.clip = i - 1;
+    const j = moveClipOrder(i, -1);
+    if (j >= 0) state.sel.clip = j;
   } else if (act === 'down' && i < clips.length - 1) {
-    [clips[i + 1], clips[i]] = [clips[i], clips[i + 1]];
-    state.sel.clip = i + 1;
+    const j = moveClipOrder(i, 1);
+    if (j >= 0) state.sel.clip = j;
   } else if (act === 'dup') {
     const copy = JSON.parse(JSON.stringify(clips[i]));
     copy.id = 'clip_' + Math.random().toString(36).slice(2, 9);
@@ -1185,6 +1208,7 @@ document.addEventListener('click', (e) => {
     emit('toast', { msg: `사진 ${n}컷에 '${MOTION_SHORT[clip.motion] || clip.motion}' 모션을 적용했습니다.`, type: 'ok' });
   }
   else if (act === 'replace') { replaceIndex = state.sel.clip; replacePicker.click(); }
+  else if (act === 'split') { runClipSplit(); }
   else if (act === 'resetAdjust') { clip.adjust = { brightness: 0, contrast: 0, saturate: 0 }; clip.zoom = 100; clip.offsetX = 0; clip.offsetY = 0; afterEdit(); renderDetail(); }
 });
 
@@ -1222,10 +1246,10 @@ function onDrop(e) {
   const item = e.target.closest('.clip-item');
   if (!item || dragFrom == null) return;
   const to = Number(item.dataset.index) + (item.classList.contains('dragover-after') ? 1 : 0);
-  const clips = state.project.clips;
-  const [moved] = clips.splice(dragFrom, 1);
-  clips.splice(to > dragFrom ? to - 1 : to, 0, moved);
+  const target = to > dragFrom ? to - 1 : to;
+  const moved = moveClipTo(dragFrom, target);
   dragFrom = null;
+  if (moved >= 0) state.sel.clip = moved;
   mixDirty();
   ensureSegments();
   emit('project', { panels: ['clips', 'text'], select: true });

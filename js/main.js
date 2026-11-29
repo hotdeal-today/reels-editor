@@ -13,7 +13,9 @@ import { initTimeline, renderTimeline, setPlayhead } from './timeline.js';
 import { initPlayer, togglePlay, play, pause, seek, requestRender, resizeCanvas, setMuted } from './player.js';
 import { hitTestText, mosaicHitInfo, mosaicRect, setMosaicDragging } from './render.js';
 import { buildMix } from './audio.js';
-import { cleanNarrationTrack, syncNarrationToSegments, narrationReport, buildNarration, adoptNarrationVoice, syncReport, tightSegments } from './narration.js';
+import { cleanNarrationTrack, syncNarrationToSegments, narrationReport, buildNarration, adoptNarrationVoice, syncReport, tightSegments, fitNarrationToSegments } from './narration.js';
+import { splitAtPlayhead } from './splitter.js';
+import { moveClipTo } from './ripple.js';
 
 let activeTab = 'clips';
 
@@ -28,6 +30,9 @@ async function boot() {
     const cleaned = cleanNarrationTrack({ forget: false });
     syncNarrationToSegments({ prune: false });
     adoptNarrationVoice();
+    // 음성이 자막보다 긴 구간은 자막·컷을 음성 끝까지 늘려 둡니다(열자마자 들리는 끊김 방지).
+    const fit = fitNarrationToSegments({ pad: 0.06 });
+    if (fit.grew) syncNarrationToSegments({ prune: false });
     if (cleaned) console.info(`[나레이션] 자막과 맞지 않던 옛 음성 ${cleaned}개를 정리했습니다.`);
   } catch (e) { console.warn(e); }
   try { await loadCustomFontsFromDB(); } catch (e) { console.warn(e); }
@@ -62,9 +67,13 @@ async function boot() {
     state, totalDuration, render: () => requestRender(), seek, mix: () => buildMix(totalDuration()),
     narration: {
       report: narrationReport, sync: syncNarrationToSegments, clean: cleanNarrationTrack, build: buildNarration,
+      // 음성 길이에 맞춰 자막·컷을 늘리기(리플) — 정상 동작이면 verify().maxDiff 0
+      fit: fitNarrationToSegments,
       // 자막·나레이션 시작/길이 일치 검사(정상이면 ok:true, maxDiff:0)
       verify: () => syncReport(), tight: () => tightSegments(),
     },
+    split: splitAtPlayhead,
+    moveClip: moveClipTo,
   };
 
   refreshAll();

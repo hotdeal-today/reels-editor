@@ -138,7 +138,7 @@ export function voiceClips() {
   return p.audio.voice;
 }
 
-export async function addVoiceClip({ blob, name, start, volume = 100, segId = null, kind = 'tts', voiceName = '', text = '' }) {
+export async function addVoiceClip({ blob, name, start, volume = 100, segId = null, kind = 'tts', voiceName = '', text = '', lead = null, tail = null }) {
   const p = state.project;
   const ext = (blob.type || '').includes('wav') ? 'wav' : ((blob.type || '').includes('mp4') ? 'm4a' : 'webm');
   const base = String(name || '음성').replace(/\.(wav|mp3|m4a|aac|webm|ogg)$/i, '').trim() || '음성';
@@ -154,8 +154,10 @@ export async function addVoiceClip({ blob, name, start, volume = 100, segId = nu
     start: round(clamp(Number(start) || 0, 0, Math.max(0, 9999)), 2),
     volume: clamp(Number(volume) || 100, 0, 150),
     duration: round(asset.duration || 0, 2),
-    lead: quiet.lead,   // 앞 무음(초) — 배치 계산에서 뺍니다
-    tail: quiet.tail,   // 뒤 무음(초)
+    // 진짜 오디오 길이 — 자막 칸이 짧아도 이 값으로 '음성이 더 길다'를 판단합니다.
+    audioDur: round(asset.duration || 0, 2),
+    lead: lead != null ? round(clamp(Number(lead) || 0, 0, Math.max(0, (asset.duration || 0) - 0.1)), 3) : quiet.lead,
+    tail: tail != null ? round(clamp(Number(tail) || 0, 0, Math.max(0, (asset.duration || 0) - 0.1)), 3) : quiet.tail,
     segId,
     kind,
     voiceName: voiceName || '',

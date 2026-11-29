@@ -22,7 +22,7 @@
   --r-m: 12px;
   --r-l: 16px;
   --h-top: 56px;
-  --tl-h: 276px;
+  --tl-h: 302px;
   --insp-w: 420px;
   --shadow: 0 18px 48px rgba(0, 0, 0, .5);
   --font: "Noto Sans KR", -apple-system, BlinkMacSystemFont, "Segoe UI", "Malgun Gothic", sans-serif;
@@ -665,6 +665,9 @@ input[type="checkbox"] { accent-color: var(--accent); width: 14px; height: 14px;
 .tl-top b { color: var(--text-2); font-size: 11.5px; }
 .tl-top .grow { flex: 1; }
 .tl-help { font-size: 10px; color: #5f6a79; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tl-tools { display: flex; align-items: center; gap: 4px; flex: 0 0 auto; }
+.tl-tools .btn.tiny { padding: 2px 7px; font-size: 10px; }
+.tl-order { width: 22px; height: 20px; font-size: 10px; }
 .tl-zoom { display: flex; align-items: center; gap: 5px; }
 .tl-zoom input { width: 108px; }
 .tl-zbtn {
@@ -699,14 +702,19 @@ input[type="checkbox"] { accent-color: var(--accent); width: 14px; height: 14px;
 .tl-selnudge { display: inline-flex; gap: 3px; }
 .tl-selbar .grow { flex: 1; }
 
-/* 블록 양 끝 길이 핸들 */
+/* 블록 양 끝 길이 핸들 — 손가락·마우스 모두 잠기게 12px 히트박스 */
 .tl-block .tl-h {
-  position: absolute; top: 0; bottom: 0; width: 7px; z-index: 2;
-  cursor: col-resize; opacity: 0; background: rgba(0, 0, 0, .28);
+  position: absolute; top: 0; bottom: 0; width: 12px; z-index: 2;
+  cursor: col-resize; opacity: 0; background: transparent;
   transition: opacity .12s;
+  touch-action: none;
 }
-.tl-block .tl-h.l { left: 0; border-radius: 4px 0 0 4px; }
-.tl-block .tl-h.r { right: 0; border-radius: 0 4px 4px 0; }
+.tl-block .tl-h::after {
+  content: ""; position: absolute; top: 3px; bottom: 3px; left: 4px; width: 4px;
+  border-radius: 3px; background: rgba(0, 0, 0, .38);
+}
+.tl-block .tl-h.l { left: -1px; border-radius: 4px 0 0 4px; }
+.tl-block .tl-h.r { right: -1px; border-radius: 0 4px 4px 0; }
 .tl-block:hover .tl-h, .tl-block.sel .tl-h, .tl-block.drag .tl-h { opacity: 1; }
 .tl-block.drag { z-index: 9; cursor: grabbing; box-shadow: 0 0 0 2px rgba(255, 216, 77, .75); }
 body.tl-dragging { user-select: none; cursor: ew-resize; }
@@ -734,6 +742,7 @@ body.tl-dragging { user-select: none; cursor: ew-resize; }
 .tl-label.t-clips { color: #ffd84d; }
 .tl-label.t-title { color: #9fc0ff; }
 .tl-label.t-badge { color: #ffb0c8; }
+.tl-label.t-ad { color: #d9d9ea; }
 .tl-label.t-sub { color: #8fe8d3; }
 .tl-label.t-sfx { color: #ffc78a; }
 
@@ -767,6 +776,7 @@ body.tl-dragging { user-select: none; cursor: ew-resize; }
   cursor: pointer;
   user-select: none;
   white-space: nowrap;
+  touch-action: none;
 }
 .tl-block.sel { box-shadow: 0 0 0 2px var(--accent); z-index: 3; }
 .tl-block.clip { background: linear-gradient(180deg, #d8c26a, #b9a24c); color: #14120a; }
@@ -779,6 +789,7 @@ body.tl-dragging { user-select: none; cursor: ew-resize; }
 .tl-block.audio { background: linear-gradient(180deg, #9b8cff, #7a6bdc); color: #0d0a20; }
 .tl-block.bgm { background: linear-gradient(180deg, #63b4ff, #3f8fd6); color: #04121f; }
 .tl-block.sfx { background: linear-gradient(180deg, #ffbf7a, #e09a4f); color: #1c1105; cursor: grab; }
+.tl-block.notice { background: linear-gradient(180deg, #e9e9f2, #b9b9c8); color: #171726; }
 .tl-block.sfx.drag { cursor: grabbing; opacity: .9; z-index: 6; }
 .tl-block .lbl { overflow: hidden; text-overflow: ellipsis; }
 .tl-empty { position: absolute; inset: 0; display: grid; place-items: center; font-size: 10px; color: #5a6472; pointer-events: none; }
@@ -853,7 +864,7 @@ body.tl-dragging { user-select: none; cursor: ew-resize; }
   .tab-panes { min-height: 340px; }
   .pane { position: static; }
   .pane.active { display: block; }
-  .timeline { order: 3; height: 272px; flex: 0 0 auto; }
+  .timeline { order: 3; height: 296px; flex: 0 0 auto; }
   .canvas-wrap { padding: 10px; }
   .transport { height: 48px; padding: 0 10px; gap: 7px; }
   .time-now, .time-total { min-width: 44px; font-size: 10.5px; }

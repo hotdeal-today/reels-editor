@@ -34,6 +34,22 @@ export function defaultStyle(key) {
   };
 }
 
+// ── 우측 상단 광고 고지 (v15) ───────────────────────────
+//  · 제휴·광고 콘텐츠에 필요한 '광고' 표기를 미리보기·MP4에 똑같이 그립니다.
+//  · mx = 오른쪽 여백(px), my = 위 여백(px), 1080×1920 기준 · start/end = 표시 구간(초, end 0 = 끝까지)
+export const AD_DEFAULT = {
+  on: true,
+  text: '광고',
+  size: 30,
+  opacity: 88,
+  color: '#ffffff',
+  bg: { on: false, color: '#000000', opacity: 40, radius: 6, padX: 8, padY: 4 },
+  mx: 36,
+  my: 44,
+  start: 0,
+  end: 0,
+};
+
 export const MOSAIC_DEFAULT = {
   on: false,
   x: 50,        // 가림 영역 중심 X (%) — 화면 가운데(미리보기에서 끌어 옮길 수 있음)
@@ -93,6 +109,8 @@ export function defaultProject() {
     audio: { narration: null, bgm: null, sfx: [], customSfx: [], voice: [], narrRate: 1, narrVoice: '' },
     // 자막·나레이션 1:1 연동 (기본 ON) — 자막을 옮기거나 길이를 바꾸면 나레이션도 같이 따라갑니다.
     linkNarr: true,
+    // 우측 상단 광고 고지 (제휴·광고 글에는 늘 필요합니다 — 2번 탭에서 끌 수 있습니다)
+    ad: JSON.parse(JSON.stringify(AD_DEFAULT)),
     // 제품 정보(자막 생성 재료) — 앱을 닫았다 열어도 남습니다.
     product: { name: '', url: '', notes: '' },
     // 전체 자막 위치 같이 움직이기 (기본 ON) — 자막 하나를 옮기면 모든 구간이 같은 X/Y 로 정렬됩니다.
@@ -319,6 +337,7 @@ export async function loadProject() {
         subtitle: { ...d.texts.subtitle, ...(p.texts && p.texts.subtitle) },
       },
       mosaic: { ...d.mosaic, ...(p.mosaic || {}) },
+      ad: { ...d.ad, ...(p.ad || {}), bg: { ...d.ad.bg, ...((p.ad && p.ad.bg) || {}) } },
       product: { ...d.product, ...(p.product || {}) },
       audio: { narration: null, bgm: null, sfx: [], customSfx: [], voice: [], ...(p.audio || {}) },
       export: { ...d.export, ...(p.export || {}) },
