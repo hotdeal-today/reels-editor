@@ -181,10 +181,16 @@ export function removeVoiceClip(id, { forget = false } = {}) {
   if (forget && item && item.assetId && !isAssetUsed(item.assetId)) forgetAsset(item.assetId).catch(() => {});
 }
 
-/** 지금 프로젝트의 음성 배치(겹침 0 보정 결과) — 화면·검증용 */
+/** 지금 프로젝트의 음성 배치(자막 1:1 앉힘 결과) — 화면·검증용 */
 export function voiceLayoutNow() {
-  const baseRate = Number(state.project && state.project.audio && state.project.audio.narrRate) || 1;
-  return planVoiceLayout(voiceClips(), { duration: totalDuration(), baseRate });
+  const p = state.project;
+  const baseRate = Number(p && p.audio && p.audio.narrRate) || 1;
+  return planVoiceLayout(voiceClips(), {
+    duration: totalDuration(),
+    baseRate,
+    segments: (p && p.segments) || [],
+    link: !p || p.linkNarr !== false,
+  });
 }
 
 /** 화면에 쓸 한 줄: "2.9초 → 2.15초 (1.35배속)" */

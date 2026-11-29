@@ -297,12 +297,13 @@ export async function buildMix(duration) {
     }
   }
 
-  // 3) BGM (반복 + 페이드 인/아웃)
+  // 3) BGM (반복 + 페이드 인/아웃) — 타임라인에서 끈 끝(b.end)이 있으면 거기서 끝냅니다.
   if (p.audio.bgm && p.audio.bgm.assetId) {
     const b = p.audio.bgm;
     const buf = await decodeAudio(b.assetId);
     if (buf) {
       const start = Math.max(0, b.start || 0);
+      const stopAt = Math.max(start + 0.05, Math.min(dur, Number(b.end) > 0 ? Number(b.end) : dur));
       const vol = Math.max(0, (b.volume ?? 40) / 100);
       const fadeIn = Math.max(0, b.fadeIn ?? 1);
       const fadeOut = Math.max(0, b.fadeOut ?? 1);
@@ -311,17 +312,17 @@ export async function buildMix(duration) {
       src.loop = true;
       const g = oc.createGain();
       g.gain.setValueAtTime(0.0001, start);
-      g.gain.linearRampToValueAtTime(vol, Math.min(dur, start + Math.max(0.01, fadeIn)));
-      const foStart = Math.max(start + fadeIn, dur - fadeOut);
-      g.gain.setValueAtTime(vol, Math.min(dur, foStart));
-      g.gain.linearRampToValueAtTime(0.0001, dur);
+      g.gain.linearRampToValueAtTime(vol, Math.min(stopAt, start + Math.max(0.01, fadeIn)));
+      const foStart = Math.max(start + fadeIn, stopAt - fadeOut);
+      g.gain.setValueAtTime(vol, Math.min(stopAt, Math.max(start + 0.01, foStart)));
+      g.gain.linearRampToValueAtTime(0.0001, stopAt);
       src.connect(g); g.connect(master);
       src.start(start);
-      src.stop(dur);
+      src.stop(stopAt);
     }
   }
 
-  // 4) 효과음
+  // 4) 효과음 (타임라인에서 길이를 줄였으면 그만큼만)
   for (const item of p.audio.sfx || []) {
     if (item.t >= dur) continue;
     const buf = await getSfxBuffer(item.key);
@@ -331,14 +332,14 @@ export async function buildMix(duration) {
     const g = oc.createGain();
     g.gain.value = Math.max(0, (item.volume ?? 100) / 100);
     src.connect(g); g.connect(master);
-    src.start(Math.max(0, item.t), 0, Math.min(buf.duration, Math.max(0.05, dur - item.t)));
+    const want = Number(item.dur) > 0 ? Math.min(Number(item.dur), buf.duration) : buf.duration;
+    src.start(Math.max(0, item.t), 0, Math.min(want, Math.max(0.03, dur - item.t)));
   }
 
   // 5) 구간 음성 (TTS · 녹음 · 외부 파일)
-  //    앞뒤 음성이 절대 겹치지 않도록 voicelayout 이 계산한 시작·배속·길이로 놓습니다.
+  //    자막 구간에 1:1로 앉힙니다 — 자막이 2.2초면 이 음성도 2.2초 자리에 정확히 시작합니다.
   //    (미리듣기와 MP4 내보내기가 이 함수 하나를 같이 쓰므로 결과가 같습니다)
   const voices = (p.audio.voice || []).filter((v) => v && v.assetId);
-  // 예전에 만든 음성은 앞뒤 무음(lead/tail) 정보가 없습니다 — 지금 재서 채워 둡니다(저장도 됨).
   const voiceBufs = new Map();
   for (const item of voices) {
     const buf = await decodeAudio(item.assetId);
@@ -351,7 +352,12 @@ export async function buildMix(duration) {
       item.tail = q.tail;
     }
   }
-  const voicePlan = planVoiceLayout(voices, { duration: dur, baseRate: narrationBaseRate() });
+  const voicePlan = planVoiceLayout(voices, {
+    duration: dur,
+    baseRate: narrationBaseRate(),
+    segments: p.segments || [],
+    link: p.linkNarr !== false,
+  });
   for (const item of voices) {
     const lay = voicePlan.get(item.id) || null;
     const start = Math.max(0, lay ? lay.start : (item.start || 0));
@@ -365,20 +371,21 @@ export async function buildMix(duration) {
     const vol = Math.max(0, (item.volume ?? 100) / 100);
     const g = oc.createGain();
     g.gain.value = vol;
-    // 읽을 구간: 앞뒤 무음(lead)을 건너뛰고 말소리만, 넘치면 꼬리를 자릅니다.
+    // 읽을 구간: 앞 무음(lead)을 건너뛰고 말소리만. 구간(자막) 끝을 넘지 않습니다.
     const offset = lay ? Math.max(0, Math.min(lay.offset, Math.max(0, buf.duration - 0.02))) : 0;
-    // 길이 정보가 없는 옛 음성은 디코딩한 실제 버퍼 길이로 놓습니다.
-    let content = lay && lay.content > 0.12 ? lay.content : Math.max(0.05, dur - start) * rate;
+    let content = lay && lay.content > 0.05 ? lay.content : Math.max(0.05, buf.duration - offset);
     content = Math.max(0.02, Math.min(content, Math.max(0.02, buf.duration - offset)));
-    const played = Math.min(content / rate, Math.max(0.02, dur - start));
-    const cut = offset + content < buf.duration - 0.03; // 원본 끝까지 안 가고 끊기는 경우
+    const maxPlayed = lay && lay.linked ? Math.max(0.02, lay.slot) : Math.max(0.02, dur - start);
+    const played = Math.min(content / rate, maxPlayed);
+    const playLen = Math.min(content, played * rate);
+    const cut = offset + playLen < buf.duration - 0.03; // 원본 끝까지 안 가고 끊기는 경우
     if (cut) {
       const fade = Math.min(0.04, played * 0.5);
       g.gain.setValueAtTime(vol, Math.max(start, start + played - fade));
       g.gain.linearRampToValueAtTime(0.0001, start + played);
     }
     src.connect(g); g.connect(master);
-    src.start(start, offset, content);
+    src.start(start, offset, playLen);
   }
 
   return oc.startRendering();

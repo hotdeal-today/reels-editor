@@ -13,7 +13,7 @@ import { initTimeline, renderTimeline, setPlayhead } from './timeline.js';
 import { initPlayer, togglePlay, play, pause, seek, requestRender, resizeCanvas, setMuted } from './player.js';
 import { hitTestText, mosaicHitInfo, mosaicRect, setMosaicDragging } from './render.js';
 import { buildMix } from './audio.js';
-import { cleanNarrationTrack, syncNarrationToSegments, narrationReport, buildNarration, adoptNarrationVoice } from './narration.js';
+import { cleanNarrationTrack, syncNarrationToSegments, narrationReport, buildNarration, adoptNarrationVoice, syncReport, tightSegments } from './narration.js';
 
 let activeTab = 'clips';
 
@@ -37,6 +37,7 @@ async function boot() {
   initAudioPanel($('[data-pane="audio"]'));
   initExportPanel($('[data-pane="export"]'));
   initAiPanel($('[data-pane="ai"]'));
+  mountAiWordsSection();
   initTimeline();
   initPlayer();
 
@@ -59,7 +60,11 @@ async function boot() {
   // 디버깅용 (읽기 전용 참고): 콘솔에서 현재 상태 확인
   window.__reels = {
     state, totalDuration, render: () => requestRender(), seek, mix: () => buildMix(totalDuration()),
-    narration: { report: narrationReport, sync: syncNarrationToSegments, clean: cleanNarrationTrack, build: buildNarration },
+    narration: {
+      report: narrationReport, sync: syncNarrationToSegments, clean: cleanNarrationTrack, build: buildNarration,
+      // 자막·나레이션 시작/길이 일치 검사(정상이면 ok:true, maxDiff:0)
+      verify: () => syncReport(), tight: () => tightSegments(),
+    },
   };
 
   refreshAll();
@@ -78,7 +83,21 @@ async function boot() {
   setTimeout(() => { refreshAll(); }, 400);
 }
 
+/**
+ * 탭 역할 분리(v14) — AI 제목·자막·효과음 세팅 카드는 5번(블로그 전용)에서 3번(음성·효과)으로 옮깁니다.
+ * DOM 노드를 통째로 옮기므로 버튼·입력칸에 걸린 이벤트도 그대로 살아 있습니다.
+ */
+function mountAiWordsSection() {
+  const sec = document.querySelector('#tabPanes [data-pane="ai"] [data-sec="gemini"]');
+  const host = document.querySelector('#tabPanes [data-pane="audio"] #aiWordsHost');
+  if (!sec || !host || host.contains(sec)) return;
+  const head = sec.querySelector('.sec-head');
+  if (head) head.innerHTML = '✨ AI 제목·자막·효과음 세팅 <span class="count">Gemini 무료 키</span>';
+  host.appendChild(sec);
+}
+
 function refreshAll() {
+  mountAiWordsSection();
   refreshClips();
   refreshTextPanel();
   refreshAudioPanel();
@@ -199,7 +218,7 @@ function wireEvents() {
 
   on('timeline', () => renderTimeline());
 
-  on('select:clip', (i) => { setSelectedClip(i); renderTimeline(); });
+  on('select:clip', (i) => { setSelectedClip(i); switchTab('clips'); });
   on('select:segment', (id) => {
     state.sel.segment = id;
     const seg = state.project.segments.find((s) => s.id === id);

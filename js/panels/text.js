@@ -2,6 +2,7 @@
 import { $, $$, clamp, emit, uid, escapeHtml, isFontFile } from '../util.js';
 import { state, TEXT_KEYS, TEXT_LABEL, defaultStyle, totalDuration, activeSegment, persist, mixDirty, posLinked, setPosLink, applyTextPos, applyPosAllSegments } from '../state.js';
 import { syncNarrationToSegments, cleanNarrationTrack, voiceFor, voiceIsStale } from '../narration.js';
+import { setSegmentTimes, narrLinked, growSegmentToVoice } from '../linkage.js';
 import { fontOptionsHtml, allFonts, addCustomFont, ensureFont, fontInfo } from '../fonts.js';
 import { seek } from '../player.js';
 import { PALETTE, PRESETS } from '../presets.js';
@@ -56,7 +57,7 @@ export function initTextPanel(el) {
       </div>
       <div class="seg-hint" id="posLinkHint">자막을 하나 끌거나 X·Y를 바꾸면 모든 구간 자막이 같은 위치로 일렬 정렬됩니다.</div>
       <div class="seg-list" id="segList"></div>
-      <div class="seg-hint">구간을 나눠 제목·배지·자막을 시간대별로 바꿀 수 있습니다. 미리보기에서 글자를 끌면 위치가 바뀝니다.</div>
+      <div class="seg-hint">타임라인의 자막 블록을 끌어 옮기거나 양 끝을 끌면 시간이 0.1초 단위로 바뀌고, 나레이션도 같이 따라갑니다. 미리보기에서 글자를 끌면 위치가 바뀝니다.</div>
     </div>
   `;
 
@@ -455,13 +456,21 @@ export function renderSegments() {
   const segs = p.segments;
   $('#segCount', pane).textContent = `${segs.length}구간`;
   const active = activeSegment(state.time);
+  const rate = Math.max(0.5, Math.min(2, Number(p.audio.narrRate) || 1));
   segList.innerHTML = segs.map((s, i) => {
     const open = state.sel.segment === s.id;
     const vc = voiceFor(s.id);
     const vBadge = vc
       ? (voiceIsStale(vc)
         ? '<span class="seg-vbadge stale" title="나레이션 대본이 지금 자막과 다릅니다 — 3번 음성·효과에서 다시 만들 수 있습니다">나레이션 대본 확인</span>'
-        : '<span class="seg-vbadge" title="이 구간에는 자막과 1:1 나레이션이 있습니다">나레이션 ✓</span>')
+        : '<span class="seg-vbadge" title="이 구간에는 자막과 1:1 나레이션이 있습니다">나레이션 1:1</span>')
+      : '';
+    const speak = Math.max(0.1, (Number(vc && vc.duration) || 0) - Math.max(0, Number(vc && vc.lead) || 0) - Math.max(0, Number(vc && vc.tail) || 0));
+    const slot = s.end - s.start;
+    const tight = vc && s.subtitle ? speak / rate > slot + 0.05 : false;
+    const tightBadge = tight
+      ? `<span class="seg-vbadge stale" title="이 자막(${slot.toFixed(1)}초)보다 음성(${(speak / rate).toFixed(1)}초)이 길어 끝이 잘립니다">음성 ${(speak / rate).toFixed(1)}초 · 잘림</span>
+         <button class="btn tiny" data-segact="fitvoice" data-segid="${s.id}" type="button" title="이 자막을 음성 길이에 맞춰 늘립니다">음성에 맞추기</button>`
       : '';
     return `<div class="seg-item${open ? ' open sel' : ''}" data-segid="${s.id}">
       <div class="seg-head" data-seghead="${s.id}">
@@ -477,17 +486,36 @@ export function renderSegments() {
           <label>시작(초)<input type="number" data-segfield="start" data-segid="${s.id}" value="${s.start.toFixed(1)}" min="0" max="${Math.max(0.2, dur).toFixed(1)}" step="0.1"></label>
           <label>끝(초)<input type="number" data-segfield="end" data-segid="${s.id}" value="${s.end.toFixed(1)}" min="0.2" max="${Math.max(0.2, dur || 60).toFixed(1)}" step="0.1"></label>
           <label>길이<span style="color:var(--text-2);font-size:11.5px;padding-top:5px">${(s.end - s.start).toFixed(1)}초</span></label>
+          <span class="grow"></span>
+          ${tightBadge}
         </div>
         <div class="seg-field"><label>제목</label><input type="text" data-segfield="title" data-segid="${s.id}" value="${escapeHtml(s.title || '')}" placeholder="예: 동키호테 쇼핑리스트 2탄"></div>
         <div class="seg-field"><label>배지</label><input type="text" data-segfield="badge" data-segid="${s.id}" value="${escapeHtml(s.badge || '')}" placeholder="예: BEST · 1+1"></div>
         <div class="seg-field"><label>자막</label><textarea data-segfield="subtitle" data-segid="${s.id}" rows="${Math.max(1, Math.min(4, String(s.subtitle || '').split('\n').length))}" placeholder="예: 일본 현지인 친구 추천 (Enter로 두 줄)">${escapeHtml(s.subtitle || '')}</textarea></div>
-        <div class="seg-hint">이 구간(${s.start.toFixed(1)}~${s.end.toFixed(1)}초)에만 표시됩니다. 자막은 <b>Enter</b>로 두 줄·여러 줄까지 넣을 수 있습니다.</div>
+        <div class="seg-hint">이 구간(${s.start.toFixed(1)}~${s.end.toFixed(1)}초)에만 표시됩니다. 시작·끝을 0.1초 단위로 고치면 나레이션 시간도 똑같이 따라갑니다.</div>
       </div>
     </div>`;
   }).join('');
+  // 타임라인에서 구간을 고르면 그 칸이 보이게 스크롤 (같은 구간을 반복 스크롤하지 않음)
+  if (state.sel.segment && state.sel.segment !== lastScrolledSeg) {
+    lastScrolledSeg = state.sel.segment;
+    const el = segList.querySelector(`.seg-item[data-segid="${state.sel.segment}"]`);
+    if (el && el.scrollIntoView) el.scrollIntoView({ block: 'nearest' });
+  }
 }
 
+let lastScrolledSeg = null;
+
 function onSegClick(e) {
+  const fit = e.target.closest('[data-segact="fitvoice"]');
+  if (fit) {
+    const r = growSegmentToVoice(fit.dataset.segid);
+    if (r) emit('toast', { msg: `자막을 음성 길이에 맞춰 ${r.start.toFixed(1)}~${r.end.toFixed(1)}초로 늘렸습니다.`, type: 'ok' });
+    else emit('toast', { msg: '이미 음성이 들어갈 만큼 길거나, 음성이 없는 구간입니다.' });
+    renderSegments();
+    afterEdit(['audio', 'clips']);
+    return;
+  }
   const del = e.target.closest('[data-segact="del"]');
   if (del) {
     const id = del.dataset.segid;
@@ -527,30 +555,30 @@ function onSegInput(e) {
     let v = Number(e.target.value);
     if (!isFinite(v)) return;
     v = Math.round(v * 10) / 10;
-    if (field === 'start') seg.start = clamp(v, 0, Math.max(0, seg.end - 0.2));
-    else seg.end = clamp(v, seg.start + 0.2, Math.max(seg.start + 0.2, dur || 60));
+    const r = setSegmentTimes(id, field === 'start' ? { start: v } : { end: v });
     const item = e.target.closest('.seg-item');
-    const tEl = item && item.querySelector('.times');
-    if (tEl) tEl.textContent = `${seg.start.toFixed(1)} ~ ${seg.end.toFixed(1)}초`;
-  } else {
-    seg[field] = e.target.value;
-    // 여러 줄 자막은 입력한 만큼 칸이 늘어나게
-    if (field === 'subtitle' && e.target.tagName === 'TEXTAREA') {
-      const rows = Math.max(1, Math.min(4, String(e.target.value).split('\n').length));
-      if (e.target.rows !== rows) e.target.rows = rows;
-    }
-  }
-  // 자막 글자·시간을 고치면 그 구간 나레이션 대본·시작 시각도 즉시 같이 바뀅니다.
-  const sync = syncNarrationToSegments({ prune: false });
-  afterEdit(sync.changed ? ['audio'] : []);
-  if (field === 'start' || field === 'end') {
-    const idx = state.project.segments.indexOf(seg);
-    const item = segList.querySelectorAll('.seg-item')[idx];
-    if (item) {
-      const len = item.querySelector('.seg-times label:last-child span');
+    if (r && item) {
+      const tEl = item.querySelector('.times');
+      if (tEl) tEl.textContent = `${seg.start.toFixed(1)} ~ ${seg.end.toFixed(1)}초`;
+      const sIn = item.querySelector('[data-segfield="start"]');
+      const eIn = item.querySelector('[data-segfield="end"]');
+      if (sIn && document.activeElement !== sIn) sIn.value = seg.start.toFixed(1);
+      if (eIn && document.activeElement !== eIn) eIn.value = seg.end.toFixed(1);
+      const len = item.querySelector('.seg-times label:last-of-type span');
       if (len) len.textContent = `${(seg.end - seg.start).toFixed(1)}초`;
     }
+    afterEdit(['audio', 'text']);
+    return;
   }
+  seg[field] = e.target.value;
+  // 여러 줄 자막은 입력한 만큼 칸이 늘어나게
+  if (field === 'subtitle' && e.target.tagName === 'TEXTAREA') {
+    const rows = Math.max(1, Math.min(4, String(e.target.value).split('\n').length));
+    if (e.target.rows !== rows) e.target.rows = rows;
+  }
+  // 자막 글자를 고치면 그 구간 나레이션 대본·시작·길이도 즉시 같이 바뀝니다.
+  const sync = syncNarrationToSegments({ prune: false });
+  afterEdit(sync.changed ? ['audio'] : []);
 }
 
 /** 미리보기에서 드래그한 위치를 패널 숫자에 반영합니다. */

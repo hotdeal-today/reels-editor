@@ -90,16 +90,19 @@ export function cleanNarrationTrack({ forget = false } = {}) {
 }
 
 /**
- * 자막 → 나레이션 대본·시각 동기화.
+ * 자막 → 나레이션 대본·시각 동기화 (v14: 시작·길이까지 100% 1:1).
  *  · 자막 글자를 고치면 그 구간 음성의 text 가 바로 바뀝니다(오디오는 stale 표시).
- *  · 자막 시작 시각을 고치면 그 구간 음성의 start 가 바로 바뀝니다.
+ *  · 자막 시작 시각을 고치면 음성의 start 가, 길이를 고치면 duration 이 똑같이 바뀝니다.
+ *    (자막이 2초면 나레이션도 2초 — 0.00초 오차 없이)
  *  · 구간이 사라졌거나 한 구간에 음성이 2개면 여기서 1개로 정리합니다.
  */
 export function syncNarrationToSegments({ prune = true, forget = false } = {}) {
   const p = state.project;
-  if (!p) return { changed: 0, removed: 0 };
+  if (!p) return { changed: 0, removed: 0, anchored: 0 };
   let changed = 0;
+  let anchored = 0;
   const removed = prune ? cleanNarrationTrack({ forget }) : 0;
+  const linked = p.linkNarr !== false;
   for (const v of (p.audio.voice || [])) {
     if (!v || !v.segId) continue;
     const seg = (p.segments || []).find((s) => s.id === v.segId);
@@ -108,11 +111,59 @@ export function syncNarrationToSegments({ prune = true, forget = false } = {}) {
     if (v.text == null) v.text = txt;
     // genText 가 없는 예전 음성은 '확인 안 됨'으로 두어 한 번 다시 만들 수 있게 합니다.
     if (v.text !== txt) { v.text = txt; changed++; }
+    if (!linked) continue;
     const at = round(seg.start, 2);
-    if (Math.abs((Number(v.start) || 0) - at) > 0.001) { v.start = at; changed++; }
+    const len = round(Math.max(0.1, (Number(seg.end) || 0) - (Number(seg.start) || 0)), 2);
+    if (Math.abs((Number(v.start) || 0) - at) > 0.0001) { v.start = at; changed++; }
+    if (Math.abs((Number(v.duration) || 0) - len) > 0.0001) { v.duration = len; changed++; }
+    anchored++;
   }
   if (changed || removed) { mixDirty(); persist(); }
-  return { changed, removed };
+  return { changed, removed, anchored };
+}
+
+/**
+ * 자막과 나레이션의 시작·길이가 얼마나 어긋났는지(초). 화면·검증용 — 정상이면 maxDiff 0.
+ */
+export function syncReport() {
+  const p = state.project;
+  const rows = [];
+  for (const s of (p && p.segments) || []) {
+    const v = voiceFor(s.id);
+    if (!v) { rows.push({ segId: s.id, voiceId: null, startDiff: 0, durDiff: 0, ok: null }); continue; }
+    const startDiff = Math.abs((Number(v.start) || 0) - (Number(s.start) || 0));
+    const durDiff = Math.abs((Number(v.duration) || 0) - ((Number(s.end) || 0) - (Number(s.start) || 0)));
+    rows.push({
+      segId: s.id,
+      voiceId: v.id,
+      segStart: round(s.start, 2),
+      segEnd: round(s.end, 2),
+      vStart: round(v.start, 2),
+      vDur: round(v.duration, 2),
+      startDiff: Math.round(startDiff * 1000) / 1000,
+      durDiff: Math.round(durDiff * 1000) / 1000,
+      ok: startDiff < 0.005 && durDiff < 0.005,
+    });
+  }
+  const withVoice = rows.filter((r) => r.voiceId);
+  const maxDiff = withVoice.reduce((m, r) => Math.max(m, r.startDiff, r.durDiff), 0);
+  return { rows, voices: withVoice.length, maxDiff: Math.round(maxDiff * 1000) / 1000, ok: maxDiff < 0.005 };
+}
+
+/** 자막 칸보다 음성이 길어 끝이 잘리는 구간 목록 — 화면 안내·검증용 */
+export function tightSegments() {
+  const p = state.project;
+  const base = narrationRate();
+  const out = [];
+  for (const s of (p && p.segments) || []) {
+    const v = voiceFor(s.id);
+    if (!v) continue;
+    const { speak } = voiceContent(v);
+    const slot = Math.max(0.1, (Number(s.end) || 0) - (Number(s.start) || 0));
+    const need = speak / base;
+    if (need > slot + 0.05) out.push({ segId: s.id, voiceId: v.id, need: round(need, 2), slot: round(slot, 2), over: round(need - slot, 2) });
+  }
+  return out;
 }
 
 /**

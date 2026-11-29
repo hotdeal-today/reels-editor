@@ -92,13 +92,13 @@ export function initAiPanel(el) {
         <div class="blog-cuts hidden" id="blogCuts"></div>
         <div class="row blog-actions" style="gap:6px">
           <button class="btn primary grow" id="blogMakeReel" type="button">⚡ 릴스 만들기</button>
-          <button class="btn grow" id="blogMakeCarousel" type="button">🖼 캐러셀</button>
+          <button class="btn grow" id="blogMakeCarousel" type="button">🖼 캐러셀 만들기</button>
         </div>
         <div class="row" style="gap:6px">
-          <button class="btn primary block" id="blogMakeAll" type="button">⚡ 둘 다 만들기 (릴스 + 캐러셀 + 캡션)</button>
+          <button class="btn primary block" id="blogMakeCap" type="button">📝 5채널 캡션 만들기</button>
         </div>
         <div class="row" style="gap:6px">
-          <button class="btn sm ghost grow" id="blogGoExport" type="button">4번 내보내기에서 카드 고치기 →</button>
+          <button class="btn sm ghost grow" id="blogGoExport" type="button">4번 내보내기로 →</button>
         </div>
         <div class="sec-note" style="margin:6px 0 0">
           컷·자막은 본문과 사진 설명에서 뽑아 만들고, Gemini 키가 저장돼 있으면 사진을 읽어 더 맞는 자막으로 다듬습니다.
@@ -131,70 +131,6 @@ export function initAiPanel(el) {
         <button class="btn primary block" id="capGenerate" type="button">✨ 5채널 캡션 만들기 (Gemini)</button>
         <div class="ai-status hidden" id="capStatus"></div>
         <div class="cap-out" id="capOut"></div>
-      </div>
-    </div>
-
-    <div class="sec" data-sec="oneclick">
-      <div class="sec-head">⚡ 무료 원클릭 (키 필요 없음)</div>
-      <div class="card ai-card">
-        <div class="row">
-          <label>디자인</label>
-          <select class="grow" id="aiDesignSel">
-            ${Object.entries(DESIGN_SETS).map(([id, d]) => `<option value="${id}">${d.label}</option>`).join('')}
-          </select>
-        </div>
-        <div class="row">
-          <label>사진 길이</label>
-          <select class="grow" id="aiImageDur">
-            <option value="2.2">2.2초 (빠른 템포)</option>
-            <option value="2.6">2.6초 (권장)</option>
-            <option value="3.2">3.2초 (여유)</option>
-            <option value="4">4초 (천천히)</option>
-          </select>
-        </div>
-        <div class="row">
-          <label class="switch"><input type="checkbox" id="aiUseSfx"> 효과음 (짠·쉭·뽕)</label>
-        </div>
-        <div class="row">
-          <label class="switch"><input type="checkbox" id="aiUseName"> 제목에 프로젝트 이름</label>
-        </div>
-        <div class="row">
-          <label>자막 호흡</label>
-          <select class="grow" id="aiTempo">
-            <option value="steady">여유 (2~3초에 한 줄)</option>
-            <option value="ref">레퍼런스 (1.2~1.8초에 한 줄)</option>
-          </select>
-        </div>
-        <div class="row" style="gap:8px;align-items:flex-start">
-          <label>카피 틀</label>
-          <div class="grow">
-            <textarea id="aiCopyLines" class="ai-textarea" rows="5" placeholder="한 줄에 하나씩. {t}는 주제·프로젝트 이름으로 바뀝니다. 비우면 기본 틀(문제 제기 → 전환 → 해결 → 정보 → CTA)을 씁니다."></textarea>
-            <div class="row" style="gap:6px;margin-top:5px">
-              <button class="btn tiny ghost" id="aiCopyDefault" type="button">기본 틀 넣기</button>
-              <button class="btn tiny ghost" id="aiCopyClear" type="button">비우기</button>
-            </div>
-          </div>
-        </div>
-        <div class="sec-note" style="margin:0 0 7px">
-          레퍼런스 릴스 2편(@home_tembbly·@homterior_pick) 공식: <b>문제 제기 → “~하지 마세요” → 전환 → 기능(동작→결과) → 정보 → CTA → 엔드카드 2줄</b>.
-          한 자막 4~14자, 해요체 구어체, 1컷만 상단 후킹·2컷부터는 하단 세이프존에 놓입니다.
-        </div>
-        <button class="btn primary block ai-big" id="aiOneClick" type="button">⚡ 원클릭 자동 배치</button>
-        <div class="sec-note" id="aiOneClickNote" style="margin:6px 0 0">지금 타임라인의 구간·효과음을 새로 배치합니다. 자막 글자는 유지되지 않으니, 글자를 이미 썼다면 먼저 <b>💾 프로젝트 저장</b>을 해 두세요.</div>
-      </div>
-    </div>
-
-    <div class="sec" data-sec="prompt">
-      <div class="sec-head">📋 무료 ChatGPT · Gemini 채팅용 <span class="count">키 없이</span></div>
-      <div class="card ai-card">
-        <div class="sec-note" style="margin:0 0 7px">① 프롬프트를 복사해 무료 ChatGPT/Gemini 채팅창에 <b>사진과 함께</b> 붙여넣고, ② 받은 JSON을 아래에 붙여넣으세요.</div>
-        <div class="row" style="gap:6px">
-          <button class="btn sm grow" id="aiCopyPrompt" type="button">📋 프롬프트 복사</button>
-          <button class="btn sm ghost" id="aiShowPrompt" type="button">보기</button>
-        </div>
-        <textarea id="aiPromptText" class="ai-textarea hidden" readonly rows="8"></textarea>
-        <textarea id="aiPaste" class="ai-textarea" rows="5" placeholder='AI가 준 JSON을 그대로 붙여넣으세요. 예: {"title":"...","badge":"BEST","segments":[{"start":0,"end":3,"subtitle":"..."}],"hook":"자세한 내용은 본문에서 확인하세요👇"}'></textarea>
-        <button class="btn primary block" id="aiApplyPaste" type="button" style="margin-top:7px">📥 붙여넣은 결과 자동 채우기</button>
       </div>
     </div>
 
@@ -235,20 +171,6 @@ export function initAiPanel(el) {
       </div>
     </div>
 
-    <div class="sec" data-sec="narration">
-      <div class="sec-head">🎙 나레이션 상태 <span class="count">자막과 1:1</span></div>
-      <div class="card ai-card">
-        <div class="sec-note" style="margin:0 0 7px">
-          나레이션 만들기 · 목소리 · 속도 · 초별 목록은 <b>3번 음성·효과</b> 탭 한 곳에서 다룹니다.
-          여기서는 지금 자막과 나레이션이 맞는지만 보여 줍니다.
-        </div>
-        <div class="nar-summary" id="narSummary"></div>
-        <div class="row" style="gap:6px;margin-top:7px">
-          <button class="btn sm primary grow" id="goAudioTab" type="button">🎙 3번 음성·효과에서 나레이션 관리 →</button>
-        </div>
-      </div>
-    </div>
-
     <div class="sec">
       <div class="sec-head">💾 프로젝트 저장 / 불러오기</div>
       <div class="card ai-card">
@@ -263,13 +185,16 @@ export function initAiPanel(el) {
   `;
 
   // 값 채우기
-  $('#aiDesignSel', pane).value = s.design || 'neon';  $('#aiImageDur', pane).value = String(s.imageDur || 2.6);
-  $('#aiTempo', pane).value = s.tempo || 'steady';
-  $('#aiCopyLines', pane).value = s.copyLines || '';
-  $('#aiUseSfx', pane).checked = s.useSfx !== false;
-  $('#aiUseName', pane).checked = s.useName !== false;
-  $('#aiTopic', pane).value = s.topic || '';
-  if ($('#aiAutoTts', pane)) $('#aiAutoTts', pane).checked = s.ttsAuto !== false;
+  const setVal = (sel, val) => { const el = $(sel, pane); if (el) el.value = val; };
+  setVal('#aiDesignSel', s.design || 'neon');
+  setVal('#aiImageDur', String(s.imageDur || 2.6));
+  setVal('#aiTempo', s.tempo || 'steady');
+  setVal('#aiCopyLines', s.copyLines || '');
+  const setChk = (sel, on) => { const el = $(sel, pane); if (el) el.checked = on; };
+  setChk('#aiUseSfx', s.useSfx !== false);
+  setChk('#aiUseName', s.useName !== false);
+  setVal('#aiTopic', s.topic || '');
+  setChk('#aiAutoTts', s.ttsAuto !== false);
 
   bindEvents();
   initCaptions();
@@ -278,7 +203,7 @@ export function initAiPanel(el) {
 }
 
 function status(msg, type = '') {
-  const box = $('#aiStatus', pane);
+  const box = $('#aiStatus');
   if (!box) return;
   box.classList.remove('hidden', 'ok', 'err', 'warn');
   if (!msg) { box.classList.add('hidden'); box.textContent = ''; return; }
@@ -292,16 +217,19 @@ function busyState(on) {
 }
 
 function saveSettingsFromUI() {
+  const prev = loadAiSettings();
+  const v = (id, d = '') => { const el = $(`#${id}`); return el ? el.value : d; };
+  const c = (id, d = true) => { const el = $(`#${id}`); return el ? el.checked : d; };
   saveAiSettings({
-    design: $('#aiDesignSel', pane).value,
-    imageDur: Number($('#aiImageDur', pane).value) || 2.6,
-    tempo: $('#aiTempo', pane).value || 'steady',
-    copyLines: $('#aiCopyLines', pane).value || '',
-    useSfx: $('#aiUseSfx', pane).checked,
-    useName: $('#aiUseName', pane).checked,
-    topic: $('#aiTopic', pane).value.trim(),
-    voice: state.project.audio.narrVoice || loadAiSettings().voice || 'Kore',
-    ttsAuto: $('#aiAutoTts', pane) ? $('#aiAutoTts', pane).checked : true,
+    design: v('aiDesignSel', prev.design || 'neon'),
+    imageDur: Number(v('aiImageDur', prev.imageDur || 2.6)) || prev.imageDur || 2.6,
+    tempo: v('aiTempo', prev.tempo || 'steady'),
+    copyLines: v('aiCopyLines', prev.copyLines || ''),
+    useSfx: c('aiUseSfx', prev.useSfx !== false),
+    useName: c('aiUseName', prev.useName !== false),
+    topic: String(v('aiTopic', prev.topic || '')).trim(),
+    voice: state.project.audio.narrVoice || prev.voice || 'Kore',
+    ttsAuto: c('aiAutoTts', prev.ttsAuto !== false),
   });
 }
 
@@ -314,7 +242,7 @@ function orderSectionsFor(keyReady) {
   const gemini = pane.querySelector('[data-sec="gemini"]');
   const oneclick = pane.querySelector('[data-sec="oneclick"]');
   const prompt = pane.querySelector('[data-sec="prompt"]');
-  if (!gemini || !oneclick) return;
+  if (!gemini || !oneclick) return;   // 5번 탭은 블로그 전용 — Gemini 카드는 3번으로 옮겼습니다
   gemini.classList.toggle('ai-priority', !!keyReady);
   oneclick.classList.toggle('ai-secondary', !!keyReady);
   if (keyOrdered === !!keyReady) return;
@@ -327,27 +255,11 @@ function orderSectionsFor(keyReady) {
   } else if (prompt && prompt.parentNode === gemini.parentNode) {
     prompt.parentNode.insertBefore(gemini, prompt.nextSibling);
   }
-  const hero = $('#aiHero', pane);
-  if (hero) {
-    hero.innerHTML = keyReady
-      ? `<b>✨ AI 자동 세팅</b>
-         <p><b class="ai-hero-key">Gemini 키가 연결돼 있습니다.</b> 사진을 읽고 제목·자막·나레이션까지 만들어 주는 <b>✨ Gemini로 자동 세팅</b>을 먼저 쓰세요.
-         키 없이 빠르게 컷만 배치하려면 <b>⚡ 무료 원클릭</b>을 쓰면 됩니다(아래로 내려가 있습니다).</p>`
-      : `<b>✨ AI 자동 세팅</b>
-         <p>사진·영상을 올린 뒤 한 번만 누르면 <b>컷·모션·전환·디자인·효과음·마지막 멘트</b>가 자동으로 배치됩니다.
-         아래 <b>무료 원클릭</b>은 키가 필요 없고, <b>Gemini</b>는 무료 API 키를 넣으면 사진을 읽고 제목·자막까지 만들어 줍니다.</p>`;
-  }
-  const note = $('#aiOneClickNote', pane);
-  if (note) {
-    note.innerHTML = keyReady
-      ? '키 없이 쓰는 기본 배치입니다. <b>Gemini 키가 있으니 위 ✨ Gemini로 자동 세팅을 먼저 쓰세요.</b> 그래도 컷만 빠르게 잡고 싶을 때 이 버튼을 씁니다.'
-      : '지금 타임라인의 구간·효과음을 새로 배치합니다. 자막 글자는 유지되지 않으니, 글자를 이미 썼다면 먼저 <b>💾 프로젝트 저장</b>을 해 두세요.';
-  }
 }
 
 function renderKeyState() {
   const s = loadAiSettings();
-  const el = $('#aiKeyState', pane);
+  const el = $('#aiKeyState');
   if (!el) return;
   if (s.apiKey) {
     el.innerHTML = `저장됨 <b>${escapeHtml(maskKey(s.apiKey))}</b> · 이 브라우저에만 보관`;
@@ -356,7 +268,7 @@ function renderKeyState() {
     el.textContent = '아직 키가 없습니다 (원클릭·붙여넣기는 키 없이 동작)';
     el.classList.remove('has-key');
   }
-  const info = $('#aiModelInfo', pane);
+  const info = $('#aiModelInfo');
   if (info) {
     if (availableModels) {
       info.textContent = `글자 ${availableModels.text || '없음'} · TTS ${availableModels.tts || '없음'}`;
@@ -364,13 +276,13 @@ function renderKeyState() {
       info.textContent = s.model ? `${s.model} (확인 전)` : '연결 확인을 누르면 모델을 확인합니다';
     }
   }
-  const keyInput = $('#aiKeyInput', pane);
+  const keyInput = $('#aiKeyInput');
   if (keyInput && !keyInput.value) keyInput.placeholder = s.apiKey ? `저장된 키 ${maskKey(s.apiKey)} — 바꾸려면 새 키 입력` : 'AIza… (aistudio.google.com/apikey)';
   // 키가 있으면 Gemini 카드를 맨 위로 올리고 강조
   orderSectionsFor(keyReady());
-  const autoTts = $('#aiAutoTts', pane);
+  const autoTts = $('#aiAutoTts');
   if (autoTts) autoTts.disabled = !keyReady();
-  const autoNote = $('#aiAutoTtsNote', pane);
+  const autoNote = $('#aiAutoTtsNote');
   if (autoNote) autoNote.textContent = keyReady() ? '자막과 1:1로 나레이션 생성' : '키를 넣으면 켜집니다';
 }
 
@@ -425,7 +337,7 @@ function currentCutContexts() {
 function promptOpts() {
   const cuts = currentCutContexts();
   const blog = loadBlogStore();
-  const topic = $('#aiTopic', pane).value.trim();
+  const topic = $('#aiTopic').value.trim();
   return {
     cuts,
     body: (blog && blog.body) || '',
@@ -443,7 +355,7 @@ function bindEvents() {
     if (el.tagName === 'TEXTAREA') el.addEventListener('blur', saveSettingsFromUI);
   });
 
-  $('#aiOneClick', pane).addEventListener('click', async () => {
+  $('#aiOneClick', pane)?.addEventListener('click', async () => {
     saveSettingsFromUI();
     const s = loadAiSettings();
     const hasText = (state.project.segments || []).some((sg) => (sg.title || sg.badge || sg.subtitle || '').trim());
@@ -462,24 +374,24 @@ function bindEvents() {
     }
   });
 
-  $('#aiCopyDefault', pane).addEventListener('click', () => {
-    const kind = topicKindOf({ title: $('#aiTopic', pane).value || '', topic: $('#aiTopic', pane).value || '' });
+  $('#aiCopyDefault', pane)?.addEventListener('click', () => {
+    const kind = topicKindOf({ title: $('#aiTopic').value || '', topic: $('#aiTopic').value || '' });
     const tpl = defaultCopy(kind);
     $('#aiCopyLines', pane).value = tpl.join('\n');
     saveSettingsFromUI();
     emit('toast', { msg: `${kind === 'stay' ? '숙소·여행' : kind === 'product' ? '제품' : '정보'} 자막 틀을 넣었습니다. 문장은 자유롭게 고치세요.`, type: 'ok' });
   });
 
-  $('#aiCopyClear', pane).addEventListener('click', () => {
+  $('#aiCopyClear', pane)?.addEventListener('click', () => {
     $('#aiCopyLines', pane).value = '';
     saveSettingsFromUI();
     emit('toast', { msg: '카피 틀을 비웠습니다(비우면 기본 틀을 씁니다).' });
   });
 
   // 프롬프트
-  $('#aiCopyPrompt', pane).addEventListener('click', async () => {
+  $('#aiCopyPrompt', pane)?.addEventListener('click', async () => {
     saveSettingsFromUI();
-    const text = buildChatPrompt($('#aiTopic', pane).value.trim(), loadAiSettings().tempo, promptOpts());
+    const text = buildChatPrompt($('#aiTopic').value.trim(), loadAiSettings().tempo, promptOpts());
     const ta = $('#aiPromptText', pane);
     if (ta) { ta.value = text; }
     try {
@@ -496,18 +408,18 @@ function bindEvents() {
     }
   });
 
-  $('#aiShowPrompt', pane).addEventListener('click', () => {
+  $('#aiShowPrompt', pane)?.addEventListener('click', () => {
     const ta = $('#aiPromptText', pane);
     if (!ta) return;
     if (ta.classList.contains('hidden')) {
-      ta.value = buildChatPrompt($('#aiTopic', pane).value.trim(), loadAiSettings().tempo, promptOpts());
+      ta.value = buildChatPrompt($('#aiTopic').value.trim(), loadAiSettings().tempo, promptOpts());
       ta.classList.remove('hidden');
     } else {
       ta.classList.add('hidden');
     }
   });
 
-  $('#aiApplyPaste', pane).addEventListener('click', async () => {
+  $('#aiApplyPaste', pane)?.addEventListener('click', async () => {
     const text = $('#aiPaste', pane).value.trim();
     if (!text) { emit('toast', { msg: 'AI가 준 JSON을 먼저 붙여넣어 주세요.', type: 'err' }); return; }
     try {
@@ -543,19 +455,19 @@ function bindEvents() {
   });
 
   // 키
-  $('#aiKeySave', pane).addEventListener('click', () => {
-    const v = $('#aiKeyInput', pane).value.trim();
+  $('#aiKeySave')?.addEventListener('click', () => {
+    const v = $('#aiKeyInput').value.trim();
     if (!v) { emit('toast', { msg: 'API 키를 입력해 주세요.', type: 'err' }); return; }
     if (v.length < 20) { emit('toast', { msg: 'API 키가 너무 짧습니다. 전체 키를 붙여넣어 주세요.', type: 'err' }); return; }
     saveAiSettings({ apiKey: v });
-    $('#aiKeyInput', pane).value = '';
+    $('#aiKeyInput').value = '';
     availableModels = null;
     renderKeyState();
     emit('toast', { msg: 'API 키를 이 브라우저에만 저장했습니다.', type: 'ok' });
     status('키를 저장했습니다. "연결 확인"을 눌러 사용 가능한 모델을 확인하세요.', 'ok');
   });
 
-  $('#aiKeyClear', pane).addEventListener('click', () => {
+  $('#aiKeyClear')?.addEventListener('click', () => {
     saveAiSettings({ apiKey: '' });
     availableModels = null;
     renderKeyState();
@@ -563,7 +475,7 @@ function bindEvents() {
     emit('toast', { msg: '저장된 API 키를 지웠습니다.' });
   });
 
-  $('#aiTest', pane).addEventListener('click', async () => {
+  $('#aiTest')?.addEventListener('click', async () => {
     const s = loadAiSettings();
     if (!s.apiKey) { status('먼저 API 키를 저장해 주세요.', 'err'); return; }
     busyState(true);
@@ -583,7 +495,7 @@ function bindEvents() {
     }
   });
 
-  $('#aiGenerate', pane).addEventListener('click', async () => {
+  $('#aiGenerate')?.addEventListener('click', async () => {
     const s = loadAiSettings();
     if (!s.apiKey) { status('Gemini를 쓰려면 무료 API 키가 필요합니다. 키가 없다면 위의 "원클릭"이나 "프롬프트 복사"를 쓰세요.', 'err'); return; }
     if (!state.project.clips.length) { status('사진이나 영상을 먼저 추가해 주세요.', 'err'); return; }
@@ -610,7 +522,7 @@ function bindEvents() {
       if (!frames.length) throw new Error('사진·영상 프레임을 읽지 못했습니다. 파일을 다시 올려 주세요.');
       const videos = new Set(frames.filter((f) => /^영상/.test(f.label || '')).map((f) => (f.label || '').split(' ')[1])).size;
       status(`Gemini(${model})가 프레임 ${frames.length}장${videos ? `(영상 ${videos}개 × 2~3프레임)` : ''}을 보고 세팅을 만드는 중… (10~30초)`, 'warn');
-      const { plan } = await askGemini({ apiKey: s.apiKey, model, prompt: buildPrompt($('#aiTopic', pane).value.trim(), s.tempo, promptOpts()), frames });
+      const { plan } = await askGemini({ apiKey: s.apiKey, model, prompt: buildPrompt($('#aiTopic').value.trim(), s.tempo, promptOpts()), frames });
       const res = applyPlan(plan);
       emit('project', { panels: ['clips', 'text', 'audio', 'ai'] });
       status(`AI 세팅 완료 — 제목 “${res.title || '없음'}” · 구간 ${res.segments}개(자막 ${res.subtitles ? res.subtitles.count : 0}개) · 효과음 ${res.sfx}개`, 'ok');
@@ -623,18 +535,18 @@ function bindEvents() {
     }
   });
 
-  $('#goAudioTab', pane).addEventListener('click', () => {
+  $('#goAudioTab', pane)?.addEventListener('click', () => {
     const tab = document.querySelector('.tab[data-tab="audio"]');
     if (tab) tab.click();
   });
-  $('#narSummary', pane).addEventListener('click', (e) => {
+  $('#narSummary', pane)?.addEventListener('click', (e) => {
     const b = e.target.closest('[data-naract]');
     if (!b) return;
     if (b.dataset.naract === 'sync') resyncNarration();
   });
 
   // 프로젝트 파일
-  $('#projSave', pane).addEventListener('click', () => {
+  $('#projSave', pane)?.addEventListener('click', () => {
     try {
       const json = buildProjectJson();
       downloadBlob(new Blob([json], { type: 'application/json' }), projectFileName());
@@ -644,8 +556,8 @@ function bindEvents() {
     }
   });
 
-  $('#projLoad', pane).addEventListener('click', () => $('#projFile', pane).click());
-  $('#projFile', pane).addEventListener('change', async () => {
+  $('#projLoad', pane)?.addEventListener('click', () => $('#projFile', pane).click());
+  $('#projFile', pane)?.addEventListener('change', async () => {
     const f = $('#projFile', pane).files && $('#projFile', pane).files[0];
     $('#projFile', pane).value = '';
     if (!f) return;
@@ -755,11 +667,16 @@ function initBlogHub() {
   const blog = loadBlogStore();
   if (urlEl && blog && blog.url) urlEl.value = blog.url;
   renderBlogInfo();
-  $('#blogLoad', pane).addEventListener('click', () => loadBlogOneStop());
-  $('#blogMakeReel', pane).addEventListener('click', () => runBlogAction('reel'));
-  $('#blogMakeCarousel', pane).addEventListener('click', () => runBlogAction('carousel'));
-  $('#blogMakeAll', pane).addEventListener('click', () => runBlogAction('both'));
-  $('#blogGoExport', pane).addEventListener('click', () => {
+  $('#blogLoad', pane)?.addEventListener('click', () => loadBlogOneStop());
+  $('#blogMakeReel', pane)?.addEventListener('click', () => runBlogAction('reel'));
+  $('#blogMakeCarousel', pane)?.addEventListener('click', () => runBlogAction('carousel'));
+  $('#blogMakeAll', pane)?.addEventListener('click', () => runBlogAction('both'));
+  $('#blogMakeCap', pane)?.addEventListener('click', async () => {
+    const sec = pane.querySelector('[data-sec="cap"]') || $('#capBody', pane)?.closest('.sec');
+    if (sec && sec.scrollIntoView) sec.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    await generateCaptions();
+  });
+  $('#blogGoExport', pane)?.addEventListener('click', () => {
     const tab = document.querySelector('.tab[data-tab="export"]');
     if (tab) tab.click();
   });
@@ -807,7 +724,7 @@ async function loadBlogOneStop() {
     capState.body = post.body;
     renderCapMeta();
     renderCaptions();
-    const topicEl = $('#aiTopic', pane);
+    const topicEl = $('#aiTopic');
     if (topicEl && !topicEl.value.trim()) { topicEl.value = String(post.title || '').slice(0, 60); saveSettingsFromUI(); }
     renderBlogInfo();
     emit('project', { panels: [] });
@@ -852,7 +769,7 @@ function blogPhotoPlan(blog) {
     images: blog.images || [],
     title: blog.title || '',
     body: blog.body || '',
-    topic: ($('#aiTopic', pane).value || '').trim() || blog.title || '',
+    topic: ($('#aiTopic').value || '').trim() || blog.title || '',
   });
 }
 
@@ -1087,15 +1004,15 @@ function initCaptions() {
     capSaveTimer = setTimeout(() => saveCaptionState({ body: capState.body }), 600);
   });
 
-  $('#capFetch', pane).addEventListener('click', fetchBlogInto);
-  $('#capCopyPrompt', pane).addEventListener('click', async () => {
+  $('#capFetch', pane)?.addEventListener('click', fetchBlogInto);
+  $('#capCopyPrompt', pane)?.addEventListener('click', async () => {
     const body = ($('#capBody', pane).value || '').trim();
     if (!body) { capStatus('본문을 먼저 붙여넣어 주세요.', 'err'); return; }
     const text = buildCaptionPrompt(body, { url: ($('#capUrl', pane).value || '').trim() });
     const ok = await copyPlain(text);
     capStatus(ok ? '프롬프트를 복사했습니다. 무료 ChatGPT·Gemini 채팅에 붙여넣고, 받은 결과를 아래 칸에 붙여넣으세요.' : '복사가 막혔습니다. [보기]를 눌러 직접 복사해 주세요.', ok ? 'ok' : 'warn');
   });
-  $('#capShowPrompt', pane).addEventListener('click', () => {
+  $('#capShowPrompt', pane)?.addEventListener('click', () => {
     const ta = $('#capPromptText', pane);
     if (ta.classList.contains('hidden')) {
       const body = ($('#capBody', pane).value || '').trim();
@@ -1106,7 +1023,7 @@ function initCaptions() {
       ta.classList.add('hidden');
     }
   });
-  $('#capFromPaste', pane).addEventListener('click', () => {
+  $('#capFromPaste', pane)?.addEventListener('click', () => {
     const raw = ($('#capPaste', pane).value || '').trim();
     if (!raw) { capStatus('AI가 준 결과를 먼저 붙여넣어 주세요.', 'err'); return; }
     try {
@@ -1118,7 +1035,7 @@ function initCaptions() {
       capStatus(e.message || '결과를 나누지 못했습니다.', 'err');
     }
   });
-  $('#capGenerate', pane).addEventListener('click', generateCaptions);
+  $('#capGenerate', pane)?.addEventListener('click', generateCaptions);
 
   const out = $('#capOut', pane);
   out.addEventListener('input', (e) => {

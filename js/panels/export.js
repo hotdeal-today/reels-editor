@@ -68,9 +68,10 @@ export function initExportPanel(el) {
     <div class="sec" data-sec="carousel">
       <div class="sec-head">🖼️ 캐러셀 카드 <span class="count">만들고 · 고치고 · 저장</span></div>
       <div class="sec-note">
-        블로그 사진이나 지금 컷에서 <b>대표 카드 + 장면 카드</b>를 자동으로 만듭니다.
-        장수는 <b>4~10장 또는 불러온 사진 전체</b>로 고르고, <b>＋</b>로 카드를 더 붙일 수도 있습니다.
+        지금 릴스의 <b>컷별 장면 + 자막</b>으로 대표 카드·장면 카드를 만듭니다.
+        장수는 <b>4~10장 또는 전체</b>로 고르고, <b>＋</b>로 카드를 더 붙일 수도 있습니다.
         카드를 누르면 <b>제목·부제·위치·글자 크기·색·사진</b>을 그 자리에서 고칠 수 있고, 고친 그대로 JPG·ZIP으로 저장됩니다.
+        <b>블로그 사진</b>으로 카드를 만들려면 5번 AI 세팅 탭에서 [캐러셀 만들기]를 누르세요.
       </div>
       <div class="row" style="gap:6px;align-items:center;margin-bottom:6px">
         <label style="min-width:52px">장수</label>
@@ -90,15 +91,8 @@ export function initExportPanel(el) {
         <button type="button" data-car-ratio="9:16">9:16 세로 (1080×1920)</button>
       </div>
       <div class="row" style="gap:6px">
-        <label>블로그 URL</label>
-        <input type="text" class="grow" id="carBlogUrl" placeholder="https://blog.naver.com/…" spellcheck="false" autocomplete="off">
-        <button class="btn tiny" id="carBlogLoad" type="button">불러오기</button>
-      </div>
-      <div class="row" style="gap:6px">
-        <button class="btn primary grow" id="carFromClips" type="button">⚡ 지금 컷으로 카드 만들기</button>
-        <button class="btn grow" id="carFromBlog" type="button">📥 블로그 사진으로</button>
-      </div>
-      <div class="progress-wrap"><i id="carProgress"></i></div>
+        <button class="btn primary block" id="carFromClips" type="button">⚡ 지금 릴스 컷으로 카드 만들기</button>
+      </div>      <div class="progress-wrap"><i id="carProgress"></i></div>
       <div class="car-note" id="carNote">아직 만든 카드가 없습니다.</div>
       <div class="car-grid" id="carGrid"></div>
 
@@ -157,13 +151,8 @@ export function initExportPanel(el) {
     </div>
 
     <div class="sec" data-sec="cap">
-      <div class="sec-head">📝 블로그 URL · 5채널 캡션 <span class="count">AI 세팅과 같은 상태</span></div>
-      <div class="sec-note" style="margin:0 0 7px">AI 세팅 탭에서 블로그를 불러왔으면 URL·본문이 이미 채워져 있습니다. 여기서 다시 불러오거나 다시 만들어도 됩니다.</div>
-      <div class="row">
-        <label>블로그 URL</label>
-        <input type="text" class="grow" id="exCapUrl" placeholder="https://blog.naver.com/…" spellcheck="false" autocomplete="off">
-        <button class="btn tiny" id="exCapFetch" type="button">불러오기</button>
-      </div>
+      <div class="sec-head">📝 5채널 캡션 <span class="count">인스타 · 네이버 클립 · 유튜브 · 페이스북 · 스레드</span></div>
+      <div class="sec-note" style="margin:0 0 7px">5번 AI 세팅에서 블로그를 불러왔으면 그 본문으로, 없으면 <b>지금 릴스 자막</b>으로 만듭니다.</div>
       <div class="row" style="gap:6px">
         <button class="btn sm primary grow" id="exCapGen" type="button">✨ 5채널 캡션 만들기</button>
       </div>
@@ -377,13 +366,7 @@ function bindCarousel() {
     if (e.key === 'Enter') { e.preventDefault(); setCarCount(Number(countInput.value)); }
   });
   $('#carFromClips', pane).addEventListener('click', () => buildFromClips());
-  $('#carFromBlog', pane).addEventListener('click', () => buildFromBlog());
-  $('#carBlogLoad', pane).addEventListener('click', () => {
-    const u = ($('#carBlogUrl', pane).value || '').trim();
-    if (!u) { emit('toast', { msg: '블로그 주소를 먼저 입력해 주세요.', type: 'err' }); return; }
-    $('#exCapUrl', pane).value = u;
-    fetchBlogInExport();
-  });
+  $('#carFromBlog', pane)?.addEventListener('click', () => buildFromBlog());
   $('#carSaveAll', pane).addEventListener('click', () => saveAllJpg());
   $('#carZip', pane).addEventListener('click', () => saveZip());
   $('#carGrid', pane).addEventListener('click', (e) => {
@@ -870,12 +853,6 @@ async function saveZip() {
 
 // ══ 5채널 캡션 (내보내기 탭) ═══════════════════════════
 function bindCaptions() {
-  const urlEl = $('#exCapUrl', pane);
-  urlEl.addEventListener('change', () => {
-    const url = normalizeBlogUrl(urlEl.value);
-    if (url) { urlEl.value = url; saveCaptionState({ url }); }
-  });
-  $('#exCapFetch', pane).addEventListener('click', () => fetchBlogInExport());
   $('#exCapGen', pane).addEventListener('click', () => generateCaptionsInExport());
 
   const out = $('#exCapOut', pane);
@@ -916,8 +893,6 @@ function renderExCaptions() {
   const active = document.activeElement;
   if (active && active.matches && active.matches('[data-captext]')) return; // 입력 중이면 건드리지 않음
   const cap = loadCaptionState();
-  const urlEl = $('#exCapUrl', pane);
-  if (urlEl && document.activeElement !== urlEl) urlEl.value = cap.url || '';
   out.innerHTML = CAPTION_CHANNELS.map((ch) => {
     const text = cap.captions[ch.id] || '';
     return `<div class="cap-card" data-capcard="${ch.id}">
@@ -955,58 +930,24 @@ function updateCapFoot(id) {
   }
 }
 
-async function fetchBlogInExport() {
-  if (exCapBusy) return;
-  const input = $('#exCapUrl', pane);
-  const url = normalizeBlogUrl(input.value);
-  if (!url) { capStatus('블로그 주소를 먼저 입력해 주세요.', 'err'); return; }
-  input.value = url;
-  const cu = $('#carBlogUrl', pane);
-  if (cu) cu.value = url;
-  const btn = $('#exCapFetch', pane);
-  exCapBusy = true;
-  btn.disabled = true;
-  btn.textContent = '가져오는 중…';
-  capStatus('글 제목·본문·사진을 가져오는 중… (최대 40초)', 'warn');
-  try {
-    // 4번 탭에서도 블로그 사진을 6장·8장에서 자르지 않고 전부 가져옵니다.
-    const { post, images, via, failed = 0 } = await loadBlogIntoProject(url, {
-      maxImages: 0,
-      onProgress: (msg) => capStatus(msg, 'warn'),
-    });
-    renderExCaptions();
-    const missNote = failed ? ` (${failed}장은 내려받지 못해 뺐습니다)` : '';
-    capStatus(`가져왔습니다 — “${post.title}” · 사진 ${images.length}장${missNote} · 본문 ${post.body.length.toLocaleString()}자${via ? ` (${via})` : ''}`, 'ok');
-    emit('project', { panels: ['ai', 'export'] });
-    // 카드가 아직 없으면 바로 카드까지 만들기 (URL → 카드 원스톱)
-    const store = carStore();
-    if ((!store || !store.cards.length) && images.length) {
-      // 카드가 아직 없으면 불러온 사진 전부를 카드로 만들어 4번 탭에서 바로 보이게 합니다.
-      state.project.export.carouselCount = clamp(images.length, 2, CAROUSEL_MAX_COUNT);
-      persist();
-      await buildFromBlog();
-    }
-    syncCarCount();
-    // 캡션이 비어 있으면 바로 만들기
-    const cur = loadCaptionState();
-    const hasCaption = CAPTION_CHANNELS.some((ch) => (cur.captions[ch.id] || '').trim());
-    if (!hasCaption) await buildCaptionsCore();
-  } catch (e) {
-    capStatus(`${e.message}${e.detail ? ` [${e.detail}]` : ''}`, 'err');
-  } finally {
-    exCapBusy = false;
-    btn.disabled = false;
-    btn.textContent = '불러오기';
-  }
-}
 
 let exModels = null;
 
 /** 캡션 생성 본체 — 자동(불러오기 직후)과 버튼 모두 여기를 부릅니다. */
 async function buildCaptionsCore() {
   const cap = loadCaptionState();
-  const body = (cap.body || '').trim();
-  if (!body || body.length < 40) { capStatus('본문이 없습니다. 위에서 [불러오기]를 누르거나 AI 세팅 탭에서 본문을 넣어 주세요.', 'err'); return null; }
+  let body = (cap.body || '').trim();
+  let title = cap.title || '';
+  // 4번 탭에서는 블로그 본문 없이도 '지금 릴스 자막'으로 캡션을 만들 수 있게 합니다.
+  if (body.length < 40) {
+    const p = state.project;
+    const lines = ((p && p.segments) || []).map((sg) => String(sg.subtitle || sg.title || '').trim()).filter(Boolean);
+    if (lines.length) {
+      body = `${title || (p && p.name) || ''}\n${lines.join('\n')}`.trim();
+      title = title || (p && p.name) || '';
+    }
+  }
+  if (!body || body.length < 40) { capStatus('본문이 없습니다. 5번 AI 세팅에서 블로그를 불러오거나, 2번에서 자막을 먼저 넣어 주세요.', 'err'); return null; }
   const keywords = extractKeywords({ title: cap.title, body, n: 3 });
   const s = loadAiSettings();
   let caps = null;
@@ -1085,11 +1026,6 @@ export function refreshExportPanel() {
   renderSpecs();
   renderExCaptions();
   syncCarUI();
-  const bUrl = $('#carBlogUrl', pane);
-  if (bUrl) {
-    const blog = loadBlogStore();
-    if (blog && blog.url && !bUrl.value) bUrl.value = blog.url;
-  }
   // 탭이 보일 때, 저장된 카드가 아직 안 그려졌으면 이어서 그립니다.
   if (carStore() && !carRuntime.length && pane.offsetParent !== null) renderAll({ force: false });
 }

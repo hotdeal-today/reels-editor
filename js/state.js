@@ -91,6 +91,10 @@ export function defaultProject() {
       { id: uid('seg'), start: 0, end: 4, title: '', badge: '', subtitle: '', pos: {} },
     ],
     audio: { narration: null, bgm: null, sfx: [], customSfx: [], voice: [], narrRate: 1, narrVoice: '' },
+    // 자막·나레이션 1:1 연동 (기본 ON) — 자막을 옮기거나 길이를 바꾸면 나레이션도 같이 따라갑니다.
+    linkNarr: true,
+    // 제품 정보(자막 생성 재료) — 앱을 닫았다 열어도 남습니다.
+    product: { name: '', url: '', notes: '' },
     // 전체 자막 위치 같이 움직이기 (기본 ON) — 자막 하나를 옮기면 모든 구간이 같은 X/Y 로 정렬됩니다.
     posLink: true,
     export: { width: 1080, height: 1920, fps: 30, realtime: false, bitrateMbps: 8, carouselRatio: '4:5', carouselCount: 5 },
@@ -106,6 +110,8 @@ export const state = {
   playing: false,
   muted: false,
   sel: { clip: 0, text: 'title', segment: 0, sfx: null },
+  tlSel: null,          // 타임라인에서 고른 블록 {kind,id,key,index}
+  tlZoom: 1,            // 타임라인 배율(배수) — 맞춤 = 1
   mixDirty: true,
   savedAt: 0,
 };
@@ -313,6 +319,7 @@ export async function loadProject() {
         subtitle: { ...d.texts.subtitle, ...(p.texts && p.texts.subtitle) },
       },
       mosaic: { ...d.mosaic, ...(p.mosaic || {}) },
+      product: { ...d.product, ...(p.product || {}) },
       audio: { narration: null, bgm: null, sfx: [], customSfx: [], voice: [], ...(p.audio || {}) },
       export: { ...d.export, ...(p.export || {}) },
       segments: Array.isArray(p.segments) && p.segments.length ? p.segments : d.segments,

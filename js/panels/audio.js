@@ -12,9 +12,10 @@ import {
 } from '../tts.js';
 import {
   narrationRate, setNarrationRate, narrationReport, buildNarration, narrationVoiceNow, fitCutsToVoice,
-  syncNarrationToSegments, cleanNarrationTrack, voiceFor, voiceIsStale, segmentNarrationText,
+  syncNarrationToSegments, cleanNarrationTrack, voiceFor, voiceIsStale, segmentNarrationText, tightSegments, syncReport,
 } from '../narration.js';
-import { planSummary } from '../voicelayout.js';
+import { setSegmentTimes, narrLinked, setNarrLink, growSegmentToVoice } from '../linkage.js';
+import { planSummary, voiceContent } from '../voicelayout.js';
 
 let pane = null;
 let customListEl = null;
@@ -39,6 +40,7 @@ export function initAudioPanel(el) {
           <b>자막과 1:1</b>로 움직입니다 — 2번에서 자막을 고치면 이 목록의 대본·시간도 바로 바뀝니다.
           전체 대본을 <b>Gemini TTS로 1번에</b> 읽혀 자막 수만큼 나눠 담습니다 — 9컷이어도 목소리·톤이 하나로 같습니다.
         </div>
+        <label class="switch" style="margin:0 0 7px"><input type="checkbox" id="narLink" ${narrLinked() ? 'checked' : ''}> 자막·나레이션 1:1 연동 (자막을 옮기면 나레이션도 같이)</label>
         <div class="row">
           <label>목소리</label>
           <select class="grow" id="narVoice">
@@ -64,6 +66,8 @@ export function initAudioPanel(el) {
         <div class="ai-voicelist" id="narVoiceList"></div>
       </div>
     </div>
+
+    <div id="aiWordsHost" class="ai-words-host"></div>
 
     <div class="sec">
       <div class="sec-head">🎵 BGM (배경음악)</div>
@@ -155,8 +159,19 @@ export function initAudioPanel(el) {
   });
   $('#narGenAll', pane).addEventListener('click', () => runNarration('all'));
   $('#narSync', pane).addEventListener('click', () => runNarration('sync'));
+  const linkTgl = $('#narLink', pane);
+  if (linkTgl) {
+    linkTgl.addEventListener('change', () => {
+      setNarrLink(linkTgl.checked);
+      persist();
+      renderNarration();
+      emit('project', { panels: ['audio'] });
+      emit('toast', { msg: linkTgl.checked ? '자막·나레이션 1:1 연동을 켰습니다.' : '1:1 연동을 껐습니다 — 나레이션을 따로 움직일 수 있습니다.' });
+    });
+  }
   narSegListEl.addEventListener('click', onSegAction);
   narSegListEl.addEventListener('input', onSegTextInput);
+  narSegListEl.addEventListener('change', onSegTimeInput);
   narVoiceListEl.addEventListener('click', onVoiceAction);
   narVoiceListEl.addEventListener('input', onVoiceVolume);
   window.addEventListener('reels:audition-stop', stopAuditionAudio);
@@ -214,13 +229,28 @@ function setNarBusy(on) {
 async function runNarration(mode) {
   if (narRunning) return;
   const p = state.project;
+  if (!p) return;
   const s = loadAiSettings();
-  if (!s.apiKey) {
-    narStatus('Gemini 무료 API 키가 필요합니다. 5번 ✨ AI 세팅에서 키를 먼저 저장해 주세요. (키 없이도 녹음·파일로 구간 음성을 넣을 수 있습니다.)', 'err');
-    return;
-  }
   const rep = narrationReport();
   if (!rep.captions) { narStatus('읽을 자막이 없습니다. 2번 제목·자막에서 자막을 먼저 넣어 주세요.', 'err'); return; }
+
+  // ① 자막 기준 재정렬은 키 없이도 항상 실행 — 대본·시작 시각·길이를 자막과 100% 똑같이 맞춥니다.
+  const anchored = syncNarrationToSegments({ prune: mode !== 'all' });
+  mixDirty();
+  persist();
+  const tightNow = tightSegments();
+  if (!s.apiKey) {
+    renderNarration();
+    emit('project', { panels: ['audio'] });
+    narStatus(
+      `자막 ${narrationReport().voices}개 나레이션의 대본·시작·길이를 자막과 1:1로 맞췄습니다`
+      + `${tightNow.length ? ` · 음성이 더 긴 ${tightNow.length}구간은 목록의 [음성에 맞추기]로 자막을 늘려 주세요` : ''}`
+      + '. 목소리를 새로 만들려면 5번 AI 세팅에 Gemini 키를 넣어 주세요.',
+      'ok',
+    );
+    return;
+  }
+
   if (mode === 'all') {
     const manual = voiceClips().filter((v) => v.kind && v.kind !== 'tts').length;
     const msg = manual
@@ -238,9 +268,13 @@ async function runNarration(mode) {
       onProgress: (m) => narStatus(m, 'warn'),
     });
     if (res.upToDate) {
+      // 음성은 그대로 두고 시간·대본만 자막에 다시 붙입니다(0.00초)
+      syncNarrationToSegments({ prune: false });
+      mixDirty(); persist();
+      const t = tightSegments();
       narStatus(res.allManual
-        ? '모든 구간이 녹음·올린 파일이라 다시 만들 것이 없습니다.'
-        : `자막 ${narrationReport().captions}개 모두 이미 자막과 같은 나레이션입니다.`, 'ok');
+        ? '모든 구간이 녹음·올린 파일이라 다시 만들 것이 없습니다. 시간은 자막과 1:1로 맞췄습니다.'
+        : `자막 ${narrationReport().captions}개 모두 이미 자막과 같은 나레이션입니다 — 시작·길이도 1:1(오차 0.00초)로 다시 맞췄습니다${t.length ? ` · 음성이 더 긴 ${t.length}구간은 [음성에 맞추기]` : ''}.`, 'ok');
     } else if (res.empty) {
       narStatus('읽을 자막이 없습니다.', 'err');
     } else {
@@ -250,7 +284,8 @@ async function runNarration(mode) {
         narStatus(`자막 ${res.total}개를 정확히 나누지 못해 전체 나레이션 1트랙으로 넣었습니다(같은 목소리로 끝까지)${res.manualRemoved ? ` · 구간 음성 ${res.manualRemoved}개 정리` : ''}.`, 'warn');
         emit('toast', { msg: `${res.voice} 목소리로 전체 대본을 한 번에 읽어 1트랙으로 넣었습니다.`, type: 'ok' });
       } else {
-        narStatus(`나레이션 ${res.ok}개 완료 · TTS ${res.calls || 1}회 호출(한 목소리)${res.cleared ? ` · 옛 음성 ${res.cleared}개 정리` : ''}${fitNote} · 겹침 ${sum.overlaps}건 · 배속 편차 ${(sum.rateSpread || 0).toFixed(3)}`, 'ok');
+        const vrep = syncReport();
+        narStatus(`나레이션 ${res.ok}개 완료 · TTS ${res.calls || 1}회 호출(한 목소리)${res.cleared ? ` · 옛 음성 ${res.cleared}개 정리` : ''}${fitNote} · 자막-나레이션 오차 ${vrep.maxDiff.toFixed(2)}초 · 잘림 ${tightSegments().length}건`, 'ok');
         emit('toast', {
           msg: `${res.voice} 목소리 하나로 자막 ${res.ok}개를 한 번에 읽어 만들었습니다${res.fitted ? ` (컷 ${res.fitted}개를 음성 길이에 맞춤)` : ''}.`,
           type: 'ok',
@@ -324,9 +359,9 @@ function renderNarration() {
 
 function renderNarSegList(rep) {
   if (!narSegListEl) return;
-  // 이 목록의 자막 칸에 커서가 있으면 다시 그리지 않습니다(타이핑 중 커서·글자 유지).
+  // 이 목록의 칸에 커서가 있으면 다시 그리지 않습니다(타이핑 중 커서·글자 유지).
   const focused = document.activeElement;
-  if (focused && focused.matches && focused.matches('textarea[data-narsegtext]') && narSegListEl.contains(focused)) return;
+  if (focused && focused.matches && focused.matches('textarea[data-narsegtext], input[data-narsegt0], input[data-narsegt1]') && narSegListEl.contains(focused)) return;
   const segs = state.project.segments || [];
   if (!segs.length) {
     narSegListEl.innerHTML = '<div class="ai-empty">구간이 없습니다. 먼저 사진·영상을 올려 주세요.</div>';
@@ -334,6 +369,7 @@ function renderNarSegList(rep) {
   }
   const lay = voiceLayoutNow();
   const rate = narrationRate();
+  const tight = new Map(tightSegments().map((t) => [t.segId, t]));
   narSegListEl.innerHTML = segs.map((sg, i) => {
     const text = segmentNarrationText(sg);
     const vc = voiceFor(sg.id);
@@ -345,17 +381,28 @@ function renderNarSegList(rep) {
           ? `<span class="ai-badge-warn" title="이전 버전에서 만든 음성이라 자막과 같은지 확인되지 않았습니다">대본 확인 필요 — 다시 만들기</span>`
           : `<span class="ai-badge-warn" title="자막을 고쳐서 대본이 달라졌습니다">대본 바뀜 — 다시 만들기</span>`;
       } else {
-        badge = `<span class="ai-badge-ok" title="전 구간 같은 배속 ${(l ? l.rate : rate).toFixed(2)}x">${escapeHtml(vc.voiceName || '음성')} ${l ? l.played.toFixed(1) : (vc.duration || 0).toFixed(1)}초</span>`;
+        badge = `<span class="ai-badge-ok" title="자막과 같은 구간에 놓입니다(전 구간 같은 배속 ${(l ? l.rate : rate).toFixed(2)}x)">${escapeHtml(vc.voiceName || '음성')} ${l ? l.played.toFixed(2) : (vc.duration || 0).toFixed(1)}초</span>`;
       }
     }
     if (!text) badge += '<span class="ai-badge-warn">자막 없음</span>';
+    const t = tight.get(sg.id);
+    const tightHtml = t
+      ? `<div class="ai-seg-tight">음성 ${t.need.toFixed(1)}초 > 자막 ${t.slot.toFixed(1)}초 — 끝 ${t.over.toFixed(1)}초가 잘립니다
+          <button class="btn tiny" data-segact="fitvoice" data-segid="${sg.id}" type="button">음성에 맞추기</button></div>`
+      : '';
     return `<div class="ai-seg${text ? '' : ' dim'}" data-segid="${sg.id}">
       <div class="ai-seg-head">
         <span class="num">${i + 1}</span>
-        <span class="time">${sg.start.toFixed(1)}~${sg.end.toFixed(1)}초</span>
+        <span class="ai-seg-time">
+          <input type="number" data-narsegt0="${sg.id}" value="${sg.start.toFixed(1)}" min="0" step="0.1" title="시작(초) — 고치면 자막도 같이 바뀝니다">
+          <i>~</i>
+          <input type="number" data-narsegt1="${sg.id}" value="${sg.end.toFixed(1)}" min="0.1" step="0.1" title="끝(초) — 고치면 자막도 같이 바뀝니다">
+          <i>초 · ${(sg.end - sg.start).toFixed(1)}초</i>
+        </span>
         <span class="grow"></span>
         ${badge}
       </div>
+      ${tightHtml}
       <div class="ai-seg-text">
         <textarea class="nar-seg-text" data-narsegtext="${sg.id}" rows="${Math.max(1, Math.min(4, String(sg.subtitle || '').split('\n').length))}" placeholder="자막 없음 — 여기에 쓰면 2번 자막과 같이 바뀝니다">${escapeHtml(sg.subtitle || '')}</textarea>
       </div>
@@ -367,6 +414,22 @@ function renderNarSegList(rep) {
       </div>
     </div>`;
   }).join('');
+}
+
+/** 3번 목록의 시작·끝 숫자 칸 — 자막 구간을 직접 고칩니다(나레이션은 따라옵니다). */
+function onSegTimeInput(e) {
+  const t0 = e.target.dataset.narsegt0;
+  const t1 = e.target.dataset.narsegt1;
+  const id = t0 || t1;
+  if (!id) return;
+  const v = Number(e.target.value);
+  if (!isFinite(v)) return;
+  const r = setSegmentTimes(id, t0 ? { start: Math.round(v * 10) / 10 } : { end: Math.round(v * 10) / 10 });
+  if (!r) return;
+  mixDirty();
+  persist();
+  renderNarration();
+  emit('project', { panels: ['text', 'audio'] });
 }
 
 function renderNarVoiceList(rep) {
@@ -423,6 +486,18 @@ async function onSegAction(e) {
   if (!seg) return;
   const text = segmentNarrationText(seg);
 
+  if (act === 'fitvoice') {
+    const r = growSegmentToVoice(seg.id);
+    mixDirty();
+    persist();
+    renderNarration();
+    emit('project', { panels: ['text', 'audio'] });
+    emit('toast', {
+      msg: r ? `자막을 음성 길이에 맞춰 ${r.start.toFixed(1)}~${r.end.toFixed(1)}초로 늘렸습니다.` : '이미 음성이 들어갈 만큼 길거나, 음성이 없는 구간입니다.',
+      type: r ? 'ok' : '',
+    });
+    return;
+  }
   if (act === 'play') {
     stopAllSpeech();
     const vc = voiceFor(seg.id);
