@@ -343,7 +343,7 @@ export function renderStyleCard() {
     </div>
 
     <div class="row">
-      <label>등장 애니메이션</label>
+      <label>등장 효과</label>
       <select class="grow" data-style="anim">
         ${TEXT_ANIMS.map((a) => `<option value="${a.id}"${(st.anim || 'rise') === a.id ? ' selected' : ''}>${a.label}</option>`).join('')}
       </select>
