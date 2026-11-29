@@ -458,6 +458,9 @@ export function updateSelBar() {
   const lenEl = $('#tlSelLen');
   if (!nameEl || !sEl) return;
   const t = selectedTimes();
+  const key = state.tlSel ? `${state.tlSel.kind}:${state.tlSel.id || state.tlSel.index || ''}` : '';
+  const selChanged = key !== lastSelKey;
+  lastSelKey = key;
   nameEl.textContent = selectedLabel();
   if (!t) {
     sEl.value = ''; eEl.value = ''; sEl.disabled = true; eEl.disabled = true;
@@ -465,14 +468,17 @@ export function updateSelBar() {
     return;
   }
   const isClip = state.tlSel && state.tlSel.kind === 'clip';
-  sEl.disabled = !!isClip;      // 클립 시작은 앞 컷이 정합니다(옮기려면 클립을 끌어 순서를 바꿉니다)
+  sEl.disabled = !!isClip;      // 클립 시작은 앞 컷이 정합니다(옵기려면 클립을 끌어 순서를 바꿉니다)
   eEl.disabled = false;
-  if (document.activeElement !== sEl) sEl.value = t.start.toFixed(1);
-  if (document.activeElement !== eEl) eEl.value = t.end.toFixed(1);
+  // 다른 블록을 골랐으면 포커스가 남아 있어도 새 시간을 보입니다.
+  if (selChanged || document.activeElement !== sEl) sEl.value = t.start.toFixed(1);
+  if (selChanged || document.activeElement !== eEl) eEl.value = t.end.toFixed(1);
   if (lenEl) lenEl.textContent = `${(t.end - t.start).toFixed(1)}초`;
   sEl.dataset.step = String(Math.round(t.start * 10) / 10);
   eEl.dataset.step = String(Math.round(t.end * 10) / 10);
 }
+
+let lastSelKey = null;
 
 /** 블록 시간 바의 숫자 칸 → 모델 반영 */
 function applySelBar() {
@@ -619,6 +625,11 @@ function dragTimes(d, dt) {
 }
 
 function onDragMove(e) {
+  applyDragMove(e);
+  updateSelBar();
+}
+
+function applyDragMove(e) {
   if (!drag) return;
   const dt = (e.clientX - drag.x0) / pps;
   if (Math.abs(e.clientX - drag.x0) > 2) drag.changed = true;
