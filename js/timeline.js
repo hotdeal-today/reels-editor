@@ -58,6 +58,7 @@ export function initTimeline() {
       <span class="len" id="tlSelLen">–</span>
       <span class="grow"></span>
       <label class="switch tl-link"><input type="checkbox" id="tlSelLink" ${narrLinked() ? 'checked' : ''}> 자막·나레이션 1:1</label>
+      <label class="switch tl-link" title="블록을 줄일 때 바로 뒤 블록을 함께 당길지 (끄면 빈 공간이 남습니다)"><input type="checkbox" id="tlRippleClose" ${state.project && state.project.rippleClose === false ? '' : 'checked'}> 뒤 당기기</label>
       <span class="tl-selnudge">
         <button class="tl-zbtn" data-nudge="-0.1" type="button" title="0.1초 앞으로">◀</button>
         <button class="tl-zbtn" data-nudge="0.1" type="button" title="0.1초 뒤로">▶</button>
@@ -103,6 +104,11 @@ export function initTimeline() {
     renderTimeline();
     emit('project', { panels: ['audio'] });
     emit('toast', { msg: e.target.checked ? '자막·나레이션 1:1 연동을 켰습니다 — 자막을 옮기면 나레이션도 같이 움직입니다.' : '1:1 연동을 껐습니다 — 나레이션을 따로 움직일 수 있습니다.' });
+  });
+  $('#tlRippleClose').addEventListener('change', (e) => {
+    state.project.rippleClose = !!e.target.checked;
+    persist();
+    emit('toast', { msg: e.target.checked ? '줄일 때 바로 뒤 블록을 함께 당깁니다.' : '줄여도 뒤 블록은 그대로 — 빈 공간이 남습니다.' });
   });
   root.querySelectorAll('[data-nudge]').forEach((b) => {
     b.addEventListener('click', () => nudgeSelected(Number(b.dataset.nudge)));

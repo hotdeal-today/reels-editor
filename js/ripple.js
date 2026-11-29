@@ -217,7 +217,6 @@ export function setSegmentTimes(id, want = {}) {
         const target = Math.max(CLIP_MIN, curDur - snapSec(want.move));
         if (Math.abs(target - curDur) > 0.001) {
           setClipDuration(clip, target, { side: 'start' });
-          if (target < curDur) shiftAllSegments(-(curDur - target));
           realignSegmentsToCuts();
         }
         return done();
@@ -277,7 +276,9 @@ export function setSegmentTimes(id, want = {}) {
       ensureVideoCovers(Math.max(end, ...list.map((s) => s.end)));
     } else if (delta < -0.001) {
       // 바로 뒤에 붙어 있던 블록만 함께 당깁니다(떨어진 블록은 그대로 → 빈 공간).
-      if (next && Math.abs(next.start - (seg.end - delta)) < 0.06) shiftSegmentsFrom(list, i + 1, delta);
+      // '뒤 당기기'를 끄면 빈 공간이 남습니다.
+      const pull = !p || p.rippleClose !== false;
+      if (pull && next && Math.abs(next.start - (seg.end - delta)) < 0.06) shiftSegmentsFrom(list, i + 1, delta);
       commitSegments(list);
     } else {
       commitSegments(list);
@@ -293,18 +294,6 @@ export function setSegmentTimes(id, want = {}) {
     return done();
   }
   return done();
-}
-
-/** 모든 구간을 delta 만큼 통째로 옮깁니다(첫 컷 앞부분을 덜어낼 때). */
-function shiftAllSegments(delta) {
-  if (!delta) return;
-  const p = state.project;
-  if (!p) return;
-  for (const s of p.segments || []) {
-    s.start = Math.max(0, r2(s.start + delta));
-    s.end = Math.max(s.start + SEG_MIN, r2(s.end + delta));
-  }
-  commitSegments(p.segments || []);
 }
 
 /**
