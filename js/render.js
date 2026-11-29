@@ -32,6 +32,88 @@ const sctx = scratch.getContext('2d');
 const soft = document.createElement('canvas');
 const softCtx = soft.getContext('2d');
 
+// ── 검은 프레임 제로 (v15e) ───────────────────────────────
+//  왜 필요한가 (2026-11-29 예나님 녹화: 재생 중 영상이 깜빡이며 사라짐)
+//   · <video> 는 seek 중이거나 디코딩을 기다리는 동안 readyState 가 2 아래로 떨어집니다.
+//     그때 캔버스에 '미디어를 불러오는 중' 어두운 판을 그리면, 화면에서 영상이 0.5~1초 사라집니다.
+//   · 이제는 그 순간에도 **직전에 성공적으로 그린 프레임을 그대로 유지**합니다(마지막 유효 프레임 캐시).
+//     → 어떤 이유로 영상 엘리먼트가 준비되지 않아도 단 1프레임도 검게 비지 않습니다.
+const frameCache = new Map();   // assetId -> { canvas, w, h, srcT, at }
+const clipStills = new Map();   // clipId  -> { canvas, w, h, key }  (컷 전환 '나가는 컷' 마지막 화면)
+const CACHE_W = 720;            // 캐시 해상도 상한(가로) — 0.3초 남짓 이어 그리는 용도라 충분합니다.
+const CACHE_MIN_MS = 50;        // 캐시 갱신 최소 간격
+
+export const frameStats = { renders: 0, fallback: 0, missing: 0, last: [] };
+export function resetFrameStats() {
+  frameStats.renders = 0; frameStats.fallback = 0; frameStats.missing = 0; frameStats.last = [];
+}
+function noteStat(kind, clip, t) {
+  frameStats[kind]++;
+  if (frameStats.last.length > 40) frameStats.last.shift();
+  frameStats.last.push({ kind, clip: clip && clip.id, asset: clip && clip.assetId, t: Number(t) || 0 });
+}
+
+/** 그린 영상 프레임을 보관합니다(다음에 영상이 준비되지 않을 때 그대로 그립니다). */
+function rememberFrame(assetId, v) {
+  if (!assetId || !v || !v.videoWidth) return;
+  const now = (typeof performance !== 'undefined' ? performance.now() : Date.now());
+  let rec = frameCache.get(assetId);
+  if (rec && now - rec.at < CACHE_MIN_MS) return;
+  const vw = v.videoWidth, vh = v.videoHeight || 1;
+  const w = Math.max(2, Math.min(CACHE_W, vw));
+  const h = Math.max(2, Math.round(vh * (w / vw)));
+  if (!rec || rec.canvas.width !== w || rec.canvas.height !== h) {
+    const canvas = (rec && rec.canvas) || document.createElement('canvas');
+    canvas.width = w; canvas.height = h;
+    rec = { canvas, w, h, srcT: -1, at: 0 };
+    frameCache.set(assetId, rec);
+  }
+  const c2 = rec.canvas.getContext('2d', { alpha: false });
+  try { c2.drawImage(v, 0, 0, w, h); } catch (e) { return; }
+  rec.srcT = v.currentTime;
+  rec.at = now;
+}
+
+/** 보관해 둔 마지막 유효 프레임(없으면 null). */
+export function cachedFrame(assetId) {
+  const rec = frameCache.get(assetId);
+  return rec && rec.w ? rec : null;
+}
+export function forgetFrames(assetId) {
+  if (assetId) frameCache.delete(assetId);
+  else frameCache.clear();
+}
+
+/** 컷 전환에서 '나가는 컷'의 마지막 화면을 담아 둡니다(같은 원본을 나눈 컷끼리도 정확한 페이드). */
+export function rememberClipStill(clip, source) {
+  if (!clip || !source) return;
+  const vw = source.videoWidth || source.naturalWidth || source.width || 0;
+  const vh = source.videoHeight || source.naturalHeight || source.height || 0;
+  if (!vw || !vh) return;
+  const w = Math.max(2, Math.min(CACHE_W, vw));
+  const h = Math.max(2, Math.round(vh * (w / vw)));
+  let rec = clipStills.get(clip.id);
+  const key = `${clip.assetId}:${Number(clip.trimOut) || 0}`;
+  if (rec && rec.key === key) return;
+  if (!rec) { rec = { canvas: document.createElement('canvas'), w: 0, h: 0, key: '' }; clipStills.set(clip.id, rec); }
+  if (rec.w !== w || rec.h !== h) { rec.canvas.width = w; rec.canvas.height = h; rec.w = w; rec.h = h; }
+  const c2 = rec.canvas.getContext('2d', { alpha: false });
+  try { c2.drawImage(source, 0, 0, w, h); } catch (e) { return; }
+  rec.key = key;
+}
+
+/** 컷의 전환용 스틸(트림이 바뀌었으면 무효). */
+export function getClipStill(clip) {
+  if (!clip) return null;
+  const rec = clipStills.get(clip.id);
+  if (!rec || !rec.w) return null;
+  return rec.key === `${clip.assetId}:${Number(clip.trimOut) || 0}` ? rec : null;
+}
+export function clearClipStills() { clipStills.clear(); }
+
+/** 재생 전에 확인한 한 프레임을 캐시에 담아 둡니다(디코딩 지연 대비). */
+export function primeFrame(assetId, source) { rememberFrame(assetId, source); }
+
 const MOSAIC_MIN_PX = 4;   // 이보다 작으면 픽셀화로 보지 않음
 const FEATHER_RATIO = 0.22; // 가림 영역 가장자리에서 스며드는 폭 (짧은 변 기준)
 
@@ -326,18 +408,26 @@ function drawPlaceholder(ctx, text) {
   ctx.restore();
 }
 
-function drawClip(ctx, clip, local, alpha, tr = null) {
+function drawClip(ctx, clip, local, alpha, tr = null, still = null) {
   if (!clip) return;
   const asset = getAsset(clip.assetId);
-  if (!asset) { drawPlaceholder(ctx, '미디어를 찾을 수 없습니다'); return; }
+  if (!asset && !still) { drawPlaceholder(ctx, '미디어를 찾을 수 없습니다'); return; }
 
-  let src = null, sw = 0, sh = 0;
-  if (clip.kind === 'video') {
+  let src = null, sw = 0, sh = 0, live = false, fromCache = false;
+  if (still && still.canvas) {
+    src = still.canvas; sw = still.w; sh = still.h;
+  } else if (clip.kind === 'video') {
     const v = videoFor(clip.assetId);
-    if (v && v.readyState >= 2 && v.videoWidth) { src = v; sw = v.videoWidth; sh = v.videoHeight; }
+    // readyState 규칙: 보고 있는 순간 디코딩이 끝나 있지 않으면(seek 중·버퍼링) 쓰지 않습니다.
+    if (v && v.readyState >= 2 && v.videoWidth) { src = v; sw = v.videoWidth; sh = v.videoHeight; live = true; }
   } else {
     const img = imageFor(clip.assetId);
     if (img && img.complete && img.naturalWidth) { src = img; sw = img.naturalWidth; sh = img.naturalHeight; }
+  }
+  // 영상이 아직 준비되지 않았으면 '직전에 그린 프레임'을 그대로 그립니다 — 검은 화면 금지.
+  if (!src && clip.kind === 'video') {
+    const cached = cachedFrame(clip.assetId);
+    if (cached) { src = cached.canvas; sw = cached.w; sh = cached.h; fromCache = true; }
   }
   // 컷 전환(들어오는 컷) — 크로스 페이드 · 줌 · 슬라이드. q: 0(전환 시작) → 1(완전히 들어옴)
   const q = tr ? clamp(tr.q, 0, 1) : 1;
@@ -347,18 +437,13 @@ function drawClip(ctx, clip, local, alpha, tr = null) {
   const trDx = tr && tr.type === 'slide' ? (1 - trIn) * DESIGN_W : 0;
 
   if (!src) {
-    // 아직 안 읽힌 미디어라도 전환 중에는 투명도·이동을 그대로 따라가야 앞 컷을 가리지 않습니다.
-    ctx.save();
-    ctx.globalAlpha = clamp(alpha, 0, 1) * trAlpha;
-    if (trZoom !== 1 || trDx) {
-      ctx.translate(DESIGN_W / 2 + trDx, DESIGN_H / 2);
-      ctx.scale(trZoom, trZoom);
-      ctx.translate(-DESIGN_W / 2, -DESIGN_H / 2);
-    }
-    drawPlaceholder(ctx, '');
-    ctx.restore();
+    // 한 프레임도 아직 못 그린 경우(첫 로딩). 어두운 판을 덮지 않고 아무것도 그리지 않아
+    // 앞 컷·배경이 그대로 비치게 합니다 — 화면이 '사라지는' 느낌이 나지 않게.
+    noteStat('missing', clip, local);
     return;
   }
+  if (live) rememberFrame(clip.assetId, src);
+  if (fromCache) noteStat('fallback', clip, local);
 
   const dur = clipDur(clip);
   const p = clamp(local / Math.max(0.01, dur), 0, 1);
@@ -615,6 +700,7 @@ export function drawAdNotice(ctx, t) {
 /** 프레임 한 장 그리기. 캔버스 크기는 어떤 값이든 1080x1920 좌표계로 변환됩니다. */
 export function renderFrame(ctx, t, opts = {}) {
   const canvas = ctx.canvas;
+  frameStats.renders++;
   prepareCtx(ctx, canvas.width, canvas.height);
   ctx.save();
   ctx.fillStyle = '#000000';
@@ -637,7 +723,22 @@ export function renderFrame(ctx, t, opts = {}) {
         const q = clamp(loc.local / T, 0, 1);
         const prevDur = clipDur(prev);
         // ① 나가는 컷 — 마지막 프레임. 글자는 전환 앞부분에서 빨리 사라져 두 자막이 겹쳐 보이지 않게 합니다.
-        drawClip(ctx, prev, Math.max(0, prevDur - 0.001), 1);
+        //    같은 원본을 나눈 컷이면 같은 <video> 하나라 과거 프레임을 되살릴 수 없으므로,
+        //    컷 직전에 담아 둔 스틸(rememberClipStill)을 쓰고 없으면 그리지 않습니다(검은 판 대신).
+        let prevStill = getClipStill(prev);
+        if (!prevStill && prev.kind === 'video') {
+          // 아직 스틸이 없을 때: 엘리먼트가 아직 '앞 컷 구간'을 들고 있으면(정지 상태에서 컷 안으로 들어온 경우)
+          // 그 프레임을 그대로 담아 씁니다.
+          const pv = videoFor(prev.assetId);
+          const cur = Number(pv && pv.currentTime);
+          const tin = Number(prev.trimIn) || 0;
+          const tout = Number(prev.trimOut == null ? prev.srcDuration : prev.trimOut) || 0;
+          if (pv && pv.readyState >= 2 && !pv.seeking && cur >= tin - 0.02 && cur <= tout + 0.02) {
+            rememberClipStill(prev, pv);
+            prevStill = getClipStill(prev);
+          }
+        }
+        drawClip(ctx, prev, Math.max(0, prevDur - 0.001), 1, null, prevStill);
         drawTexts(ctx, Math.max(0, loc.start - 0.001), { track: false, alpha: 1 - easeOut(clamp(q / 0.4, 0, 1)) });
         // ② 들어오는 컷 — 크로스 페이드 · 줌 · 슬라이드
         drawClip(ctx, loc.clip, loc.local, 1, { type, q });

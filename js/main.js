@@ -11,7 +11,7 @@ import { initExportPanel, refreshExportPanel } from './panels/export.js';
 import { initAiPanel, refreshAiPanel } from './panels/ai.js';
 import { initTimeline, renderTimeline, setPlayhead } from './timeline.js';
 import { initPlayer, togglePlay, play, pause, seek, requestRender, resizeCanvas, setMuted } from './player.js';
-import { hitTestText, mosaicHitInfo, mosaicRect, setMosaicDragging } from './render.js';
+import { hitTestText, mosaicHitInfo, mosaicRect, setMosaicDragging, frameStats, resetFrameStats, clearClipStills } from './render.js';
 import { buildMix } from './audio.js';
 import { autoSplitLongClips, planCuts, detectSceneTimes, longClipCount } from './autocut.js';
 import { cleanNarrationTrack, syncNarrationToSegments, narrationReport, buildNarration, adoptNarrationVoice, syncReport, tightSegments, fitNarrationToSegments } from './narration.js';
@@ -66,6 +66,8 @@ async function boot() {
   // 디버깅용 (읽기 전용 참고): 콘솔에서 현재 상태 확인
   window.__reels = {
     state, totalDuration, render: () => requestRender(), seek, mix: () => buildMix(totalDuration()),
+    // 검은 프레임 제로 검사용 — 재생 한 번에 '영상 없이 그린 프레임'이 몇 번인지 셈니다(0이어야 정상).
+    frames: { stats: frameStats, reset: resetFrameStats },
     autoCut: { split: autoSplitLongClips, plan: planCuts, scenes: detectSceneTimes, long: longClipCount },
     narration: {
       report: narrationReport, sync: syncNarrationToSegments, clean: cleanNarrationTrack, build: buildNarration,
@@ -217,6 +219,7 @@ function wireEvents() {
   on('project', (d = {}) => {
     const panels = d.panels || [];
     preloadClips();
+    if (panels.length || d.select !== false) clearClipStills();   // 트림이 바뀌면 전환 스틸은 무효
     if (panels.includes('clips')) refreshClips();
     if (panels.includes('text')) refreshTextPanel();
     if (panels.includes('audio')) refreshAudioPanel();

@@ -1,9 +1,9 @@
 // exporter.js — 실제 MP4 내보내기 (WebCodecs + mp4-muxer, 실시간 MediaRecorder 폴백)
 import { ArrayBufferTarget, Muxer } from '../vendor/mp4-muxer.mjs';
 import { state, totalDuration, locate, clipDur, clipStart } from './state.js';
-import { renderFrame } from './render.js';
+import { renderFrame, rememberClipStill, getClipStill } from './render.js';
 import { buildMix } from './audio.js';
-import { videoFor, seekVideo, waitVideoReady } from './media.js';
+import { videoFor, imageFor, seekVideo, waitVideoReady } from './media.js';
 import { clamp } from './util.js';
 import { transitionDur } from './fx.js';
 import { fitNarrationToSegments } from './narration.js';
@@ -61,19 +61,34 @@ async function seekClipVideo(clip, local) {
   const want = clamp((clip.trimIn || 0) + local * (clip.speed || 1), 0, Math.max(0, (v.duration || 1) - 0.03));
   await waitVideoReady(v, 4000);
   await seekVideo(v, want);
+  // 한 번에 못 맞추면 한 번만 더 — 컷 경계에서 엉뚝한 프레임이 잡히지 않게
+  if (v.readyState >= 2 && Math.abs(v.currentTime - want) > 0.08) await seekVideo(v, want);
+}
+
+function mediaSource(clip) {
+  if (!clip) return null;
+  if (clip.kind === 'video') {
+    const v = videoFor(clip.assetId);
+    return v && v.readyState >= 2 && v.videoWidth ? v : null;
+  }
+  const img = imageFor(clip.assetId);
+  return img && img.complete && img.naturalWidth ? img : null;
 }
 
 async function drawExportFrame(ctx, t) {
   const loc = locate(t);
   const p = state.project;
   if (loc) {
-    // 전환 구간이면 앞 클립의 마지막 프레임도 준비해야 크로스 페이드·슬라이드가 정확합니다.
-    // (같은 영상 파일을 연속으로 쓴 경우엔 한 엘리먼트라 앞 프레임을 따로 잡을 수 없습니다)
+    const prev = loc.index > 0 ? p.clips[loc.index - 1] : null;
     const type = loc.clip.transition || 'cut';
-    if (p && loc.index > 0 && type !== 'cut' && type !== 'none' && loc.local < transitionDur(p)) {
-      const prev = p.clips[loc.index - 1];
-      const sameVideo = prev && prev.kind === 'video' && prev.assetId === loc.clip.assetId;
-      if (prev && !sameVideo) await seekClipVideo(prev, Math.max(0, clipDur(prev) - 0.001));
+    const T = prev ? Math.min(transitionDur(p), loc.dur * 0.45, clipDur(prev) * 0.45) : 0;
+    const inTransition = !!(prev && T > 0.04 && type !== 'cut' && type !== 'none' && loc.local < T);
+    if (inTransition && prev.kind === 'video' && !getClipStill(prev)) {
+      // 나가는 컷의 마지막 화면을 먼저 담아 둡니다. 같은 원본을 나눈 컷이면 <video> 하나를
+      // 공유해 이 순간을 놓치면 되살릴 수 없습니다(전환에서 앞 컷이 사라져 보임).
+      await seekClipVideo(prev, Math.max(0, clipDur(prev) - 0.001));
+      const src = mediaSource(prev);
+      if (src) rememberClipStill(prev, src);
     }
     await seekClipVideo(loc.clip, loc.local);
   }
@@ -231,7 +246,7 @@ async function exportWithRecorder({ width, height, fps, bitrate, onProgress, onL
         const loc = locate(tt);
         if (loc && loc.clip.kind === 'video') {
           const v = videoFor(loc.clip.assetId);
-          if (v && v.readyState >= 2) {
+          if (v && v.readyState >= 2 && !v.seeking) {
             const want = clamp((loc.clip.trimIn || 0) + loc.local * (loc.clip.speed || 1), 0, Math.max(0, (v.duration || 1) - 0.03));
             if (Math.abs(v.currentTime - want) > 0.3) { try { v.currentTime = want; } catch (e) {} }
             v.playbackRate = clamp(loc.clip.speed || 1, 0.25, 4);
