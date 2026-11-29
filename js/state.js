@@ -226,23 +226,60 @@ export function ensureSegments() {
     s.end = clamp(s.end, s.start + 0.2, Math.max(s.start + 0.2, dur || s.end));
     if (!s.pos) s.pos = {};
   }
-  // 글자를 아직 안 넣은 단일 구간은 영상 전체 길이를 덮도록
-  if (p.segments.length === 1 && dur > 0.3) {
-    const only = p.segments[0];
-    if (!(only.title || '').trim() && !(only.badge || '').trim() && !(only.subtitle || '').trim()) {
+  // 글자를 아직 안 넣은 구간만 영상 전체 길이를 덮도록 맞춥니다.
+  // (v15d) 사람이 한 블록이라도 움직였으면 절대 건드리지 않습니다 — 예전에는
+  //   마지막 구간을 끝까지 늘리고 첫 구간을 0초로 당겨서, 블록 하나를 줄여도
+  //   전체가 같이 늘고 줄어드는 것처럼 보였습니다.
+  const untouched = !p.segments.some((s) => String(s.subtitle || s.title || s.badge || '').trim());
+  if (untouched) {
+    p.segments.sort((a, b) => a.start - b.start);
+    if (p.segments.length === 1 && dur > 0.3) {
+      const only = p.segments[0];
       only.start = 0;
       only.end = dur;
     }
-  }
-  // 클립 길이를 늘렸는데 자막이 예전 길이에서 끝나는 경우 → 마지막 구간을 전체 길이까지 늘립니다.
-  if (dur > 0.3 && p.segments.length) {
-    p.segments.sort((a, b) => a.start - b.start);
-    const last = p.segments[p.segments.length - 1];
-    if (last.end < dur - 0.05) last.end = dur;
-    const first = p.segments[0];
-    if (first.start > 0.05) first.start = 0;
+    if (dur > 0.3) {
+      const last = p.segments[p.segments.length - 1];
+      if (last.end < dur - 0.05) last.end = dur;
+      const first = p.segments[0];
+      if (first.start > 0.05) first.start = 0;
+    }
   }
   p.segments.sort((a, b) => a.start - b.start);
+}
+
+/**
+ * 제목·배지 블록의 시간 (v15d)
+ *  · 자막과 같은 구간을 쓰되, 제목·배지를 따로 끌면 그 키만 자기 시간(seg.t[key])을 가집니다.
+ *  · 그래서 제목 하나를 줄여도 배지·자막·나레이션·클립이 따라 움직이지 않습니다.
+ */
+export function segTimes(seg, key = 'subtitle') {
+  if (!seg) return { start: 0, end: 0 };
+  const o = seg.t && seg.t[key];
+  const s = o && Number.isFinite(Number(o.start)) ? Number(o.start) : (Number(seg.start) || 0);
+  const e = o && Number.isFinite(Number(o.end)) ? Number(o.end) : (Number(seg.end) || 0);
+  return { start: s, end: Math.max(s + 0.2, e) };
+}
+
+/** 제목·배지 키 시간을 따로 저장합니다(자막은 구간 시간 자체를 씁니다). */
+export function setSegTimes(seg, key, start, end) {
+  if (!seg) return;
+  if (!key || key === 'subtitle') {
+    seg.start = Math.round((Number(start) || 0) * 100) / 100;
+    seg.end = Math.round((Number(end) || 0) * 100) / 100;
+    return;
+  }
+  seg.t = seg.t || {};
+  seg.t[key] = {
+    start: Math.round((Number(start) || 0) * 100) / 100,
+    end: Math.round((Number(end) || 0) * 100) / 100,
+  };
+}
+
+/** 키 시간을 지워 구간 시간을 그대로 따르게 합니다. */
+export function clearSegTimes(seg, key) {
+  if (!seg || !seg.t || !key) return;
+  delete seg.t[key];
 }
 export function textPos(key, t) {
   const seg = activeSegment(t);

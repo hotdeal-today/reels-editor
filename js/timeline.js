@@ -4,7 +4,7 @@
 //  · 자막 블록을 옮기면 그 구간 나레이션도 똑같이 따라갑니다(1:1 연동, 기본 ON).
 //  · 배율은 0.25×~16× (슬라이더·−/＋·맞춤·Ctrl+휠) 로 0.1초 편집이 가능할 만큼 확대됩니다.
 import { $, clamp, emit, round } from './util.js';
-import { state, clipDur, clipStart, totalDuration, getAsset, persist, locate } from './state.js';
+import { state, clipDur, clipStart, totalDuration, getAsset, persist, locate, segTimes, setSegTimes } from './state.js';
 import { sfxDuration, sfxName } from './audio.js';
 import { planVoiceLayout } from './voicelayout.js';
 import { voiceIsStale } from './narration.js';
@@ -35,7 +35,7 @@ export function initTimeline() {
     <div class="tl-top">
       <b>타임라인</b>
       <span id="tlInfo">클립 0개 · 0.0초</span>
-      <span class="tl-help">블록 오른쪽 끝을 끌면 뒤 블록이 밀리며 늘어납니다</span>
+      <span class="tl-help">블록을 끌면 그 블록만 움직입니다(다른 줄은 그대로) · 컷 끝을 끌면 뒤 컷이 밀립니다</span>
       <span class="grow"></span>
       <div class="tl-tools">
         <button class="btn tiny" id="tlSplit" type="button" title="재생헤드(빨간 바) 위치에서 선택한 컷을 앞/뒤로 자릅니다 (S)">✂ 분할</button>
@@ -58,7 +58,7 @@ export function initTimeline() {
       <span class="len" id="tlSelLen">–</span>
       <span class="grow"></span>
       <label class="switch tl-link"><input type="checkbox" id="tlSelLink" ${narrLinked() ? 'checked' : ''}> 자막·나레이션 1:1</label>
-      <label class="switch tl-link" title="블록을 줄일 때 바로 뒤 블록을 함께 당길지 (끄면 빈 공간이 남습니다)"><input type="checkbox" id="tlRippleClose" ${state.project && state.project.rippleClose === false ? '' : 'checked'}> 뒤 당기기</label>
+      <span class="tl-help" title="블록을 끌면 그 블록만 움직입니다.">블록은 줄마다 따로</span>
       <span class="tl-selnudge">
         <button class="tl-zbtn" data-nudge="-0.1" type="button" title="0.1초 앞으로">◀</button>
         <button class="tl-zbtn" data-nudge="0.1" type="button" title="0.1초 뒤로">▶</button>
@@ -104,11 +104,6 @@ export function initTimeline() {
     renderTimeline();
     emit('project', { panels: ['audio'] });
     emit('toast', { msg: e.target.checked ? '자막·나레이션 1:1 연동을 켰습니다 — 자막을 옮기면 나레이션도 같이 움직입니다.' : '1:1 연동을 껐습니다 — 나레이션을 따로 움직일 수 있습니다.' });
-  });
-  $('#tlRippleClose').addEventListener('change', (e) => {
-    state.project.rippleClose = !!e.target.checked;
-    persist();
-    emit('toast', { msg: e.target.checked ? '줄일 때 바로 뒤 블록을 함께 당깁니다.' : '줄여도 뒤 블록은 그대로 — 빈 공간이 남습니다.' });
   });
   root.querySelectorAll('[data-nudge]').forEach((b) => {
     b.addEventListener('click', () => nudgeSelected(Number(b.dataset.nudge)));
@@ -178,7 +173,7 @@ const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': 
 
 function handleHtml() {
   return '<i class="tl-h l" data-h="l" role="separator" aria-label="시작 조절" title="끝을 끌어 시작 시각을 조절합니다"></i>'
-    + '<i class="tl-h r" data-h="r" role="separator" aria-label="끝 조절" title="끝을 끌면 뒤 블록이 밀리며 늘어납니다"></i>';
+    + '<i class="tl-h r" data-h="r" role="separator" aria-label="끝 조절" title="끝을 끌어 이 블록의 길이를 조절합니다"></i>';
 }
 
 function isSel(d) {
@@ -298,7 +293,8 @@ function geomOf(d) {
   if (d.kind === 'seg') {
     const s = (p.segments || []).find((x) => x.id === d.id);
     if (!s) return null;
-    return { left: s.start * pps, width: Math.max(4, (s.end - s.start) * pps) };
+    const tt = segTimes(s, d.key || 'subtitle');
+    return { left: tt.start * pps, width: Math.max(4, (tt.end - tt.start) * pps) };
   }
   if (d.kind === 'voice') {
     const v = (p.audio.voice || []).find((x) => x.id === d.id);
@@ -426,7 +422,8 @@ function selectedTimes() {
   if (!s || !p) return null;
   if (s.kind === 'seg') {
     const seg = segById(s.id);
-    return seg ? { start: seg.start, end: seg.end } : null;
+    if (!seg) return null;
+    return segTimes(seg, s.key || 'subtitle');
   }
   if (s.kind === 'voice') {
     // 1:1을 끈 상태에서는 나레이션 블록만 따로 움직입니다(자막은 그대로).
@@ -587,8 +584,8 @@ function applySelBar() {
     if (!segId) return;
     const cur = selectedTimes();
     if (!cur) return;
-    if (Number.isFinite(end) && Math.abs(end - cur.end) > 1e-4) setSegmentTimes(segId, { end });
-    else if (Number.isFinite(start) && Math.abs(start - cur.start) > 1e-4) setSegmentTimes(segId, { start });
+    if (Number.isFinite(end) && Math.abs(end - cur.end) > 1e-4) applySegBlockTimes(segId, s.kind === 'seg' ? s.key : null, { end });
+    else if (Number.isFinite(start) && Math.abs(start - cur.start) > 1e-4) applySegBlockTimes(segId, s.kind === 'seg' ? s.key : null, { start });
     afterEdit(['text', 'audio']);
     return;
   }
@@ -647,7 +644,7 @@ function nudgeSelected(delta) {
       return;
     }
     const segId = s.kind === 'seg' ? s.id : voiceSegId(s.id);
-    if (segId) setSegmentTimes(segId, { move: t.start + delta });
+    if (segId) applySegBlockTimes(segId, s.kind === 'seg' ? s.key : null, { move: t.start + delta });
     afterEdit(['text', 'audio']);
   } else if (s.kind === 'narration') {
     const n = state.project.audio.narration;
@@ -742,6 +739,35 @@ function dragTimes(d, dt) {
   return { start: Math.max(0, s), end: Math.max(0, e) };
 }
 
+/**
+ * 구간 블록 하나의 시간을 적용합니다. (v15d)
+ *  · 자막(subtitle)은 구간 시간을, 제목·배지는 그 키의 시간만 바꿉니다.
+ *  · 어느 경우에도 다른 줄(제목·배지·고지·클립·나레이션)은 건드리지 않습니다.
+ */
+function applySegBlockTimes(segId, key, want = {}) {
+  const seg = segById(segId);
+  if (!seg) return null;
+  if (!key || key === 'subtitle') return setSegmentTimes(segId, want);
+  const tt = segTimes(seg, key);
+  const dur = totalDuration();
+  let start = tt.start;
+  let end = tt.end;
+  if (want.move != null) {
+    const len = Math.max(0.2, tt.end - tt.start);
+    start = Math.max(0, snapSec(want.move));
+    end = start + len;
+  } else {
+    if (want.start != null) start = Math.max(0, snapSec(want.start));
+    if (want.end != null) end = Math.max(start + 0.2, snapSec(want.end));
+  }
+  if (dur > 0) {
+    end = Math.min(end, dur);
+    start = Math.min(start, Math.max(0, end - 0.2));
+  }
+  setSegTimes(seg, key, start, Math.max(start + 0.2, end));
+  return segTimes(seg, key);
+}
+
 function onDragMove(e) {
   applyDragMove(e);
   updateSelBar();
@@ -776,12 +802,19 @@ function applyDragMove(e) {
     }
     const segId = d.kind === 'seg' ? d.id : voiceSegId(d.id);
     if (!segId) return;
-    if (drag.mode === 'move') setSegmentTimes(segId, { move: t.start });
+    if (d.kind === 'seg') {
+      if (drag.mode === 'move') applySegBlockTimes(segId, d.key, { move: t.start });
+      else if (drag.mode === 'start') applySegBlockTimes(segId, d.key, { start: t.start });
+      else applySegBlockTimes(segId, d.key, { end: t.end });
+    } else if (drag.mode === 'move') setSegmentTimes(segId, { move: t.start });
     else if (drag.mode === 'start') setSegmentTimes(segId, { start: t.start });
     else setSegmentTimes(segId, { end: t.end });
     paint();
     const seg = segById(segId);
-    if (seg) showTip(drag.el, `${seg.start.toFixed(2)} ~ ${seg.end.toFixed(2)}초 · ${(seg.end - seg.start).toFixed(2)}초`);
+    if (seg) {
+      const tt = d.kind === 'seg' ? segTimes(seg, d.key || 'subtitle') : { start: seg.start, end: seg.end };
+      showTip(drag.el, `${tt.start.toFixed(2)} ~ ${tt.end.toFixed(2)}초 · ${(tt.end - tt.start).toFixed(2)}초`);
+    }
   } else if (d.kind === 'clip') {
     const i = Number(d.index);
     const c = state.project.clips[i];

@@ -13,6 +13,9 @@ import { extractKeywords } from './captions.js';
 import { fetchBlogText } from './captions.js';
 import { loadAiSettings, saveAiSettings, listModels, pickModels } from './gemini.js';
 import { askGeminiText, askGemini, collectFrames } from './ai.js';
+import { toHaeyo, politeLines, plainTailLines } from './tone.js';
+
+export { toHaeyo, politeLines, plainTailLines };
 
 export const PRODUCT_STRUCTURE = '고민 → 해결 → 디테일 → 솔직한 단점 → CTA';
 
@@ -110,7 +113,7 @@ export function buildDefaultReviewLines({ name = '', cuts = 6, clipNames = [], k
   }
   const cta = pickUnused(ctaPool.length ? ctaPool : REVIEW_CTAS, used, seed);
   out.push(wrapLine(cta));
-  return out.slice(0, n);
+  return politeLines(out).slice(0, n);
 }
 
 /** 제품 정보 없이 프레임(영상 화면·사진)을 보내는 멀티모달 프롬프트 */
@@ -128,7 +131,7 @@ ${[title ? `제목: ${title}` : '', clipNames.length ? `파일명: ${clipNames.f
 1. 자막은 정확히 ${n}개. 순서는 고민/문제 제기 → 핵심 매력·해결 → 디테일(구성·쓰임) → (화면에 보이는) 아쉬운 점 → CTA 로 자연스럽게 이어지게. 컷이 적으면 단계를 합쳐도 됩니다.
 2. 화면에서 확인되는 것만 쓰세요. 확인되지 않은 제품명·가격·수치·성능·순위는 절대 지어내지 마세요.
 3. 장면이 애매하면 눈에 보이는 색·형태·움직임을 담백하게 묘사하세요(예: "손바닥만 한 크기예요"는 화면에 보일 때만).
-4. 말투는 20~30대 여성이 친구에게 말하듯 한 문장 구어체. '~입니다' 금지, AI 티 나는 요약·설명 금지.
+4. 말투는 20~30대 여성이 친구에게 말하듯 한 문장 구어체. **반말 절대 금지 — 모든 자막은 해요체 존댓말(~해요/~예요/~거든요/~드려요)로만 씁니다.** '~더라/~한다/~네/~임/~함' 같은 반말·평어 종결과 '~입니다' 설명체는 쓰지 마세요. AI 티 나는 요약·설명 금지.
 5. 한 자막은 18~24자, 길면 줄바꿈 문자로 최대 2줄. 이모지·해시태그·영어 금지.
 6. title 은 장면을 살린 후킹 한 줄(20자 이내), badge 는 짧은 강조(12자 이내, 없으면 빈 문자열).
 7. 출력은 JSON 하나만:
@@ -186,8 +189,8 @@ export async function generateVisualCopy({ name = '', cuts = 6, frames = null, c
       if (plan.lines.filter(Boolean).length >= Math.min(n, 2)) {
         for (let i = 0; i < n; i++) if (!plan.lines[i]) plan.lines[i] = local[i] || local[local.length - 1] || '';
         return {
-          lines: plan.lines,
-          title: plan.title || localTitle,
+          lines: politeLines(plan.lines),
+          title: plan.title ? toHaeyo(plan.title) : localTitle,
           badge: plan.badge || '',
           via: 'video',
           siteText: '',
@@ -207,14 +210,9 @@ export async function generateVisualCopy({ name = '', cuts = 6, frames = null, c
 // ── 작은 도구 ────────────────────────────────────────────
 const clean = (s) => String(s == null ? '' : s).replace(/\u00a0/g, ' ').replace(/[ \t]{2,}/g, ' ').trim();
 
-/** 말끝을 조금 부드럽게 (딱딱한 '~입니다'만 구어체로) */
+/** 말끝을 부드럽게 — 설명체·반말을 해요체 존댓말로 (v15d) */
 function soften(s) {
-  return clean(s)
-    .replace(/습니다\.?$/g, '어요')
-    .replace(/입니다\.?$/g, '이에요')
-    .replace(/합니다\.?$/g, '해요')
-    .replace(/하십시오\.?$/g, '하세요')
-    .replace(/니다\.?$/g, '어요');
+  return toHaeyo(clean(s));
 }
 
 /** 한 줄을 18~22자 안팎 두 줄로 나눕니다(자막 칸 줄바꿈). */
@@ -350,7 +348,7 @@ export function buildLocalProductLines({ name = '', notes = '', siteText = '', c
     out.push(wrapLine(fillers.length ? fillers.shift() : '하나씩 보여드릴게요'));
   }
   out.push(cta);
-  return out.slice(0, n);
+  return politeLines(out).slice(0, n);
 }
 
 // ── 사이트 본문 읽기 ─────────────────────────────────────
@@ -398,7 +396,7 @@ ${String(siteText || '').slice(0, 2400) || '(없음)'}
 
 규칙
 1. 자막은 정확히 ${n}개. 순서는 ① 고민/문제제기 ② 핵심 매력·해결 ③ 디테일(수치·구성) ④ 솔직한 단점(재료에 있을 때만) ⑤ CTA.
-2. 말투는 20~30대 여성이 친구에게 말하듯 한 문장 구어체(반말·해요체 섞어도 좋음). '~입니다' 금지, AI 티 나는 요약·설명 금지.
+2. 말투는 20~30대 여성이 친구에게 말하듯 한 문장 구어체. **반말 절대 금지 — 모든 자막은 해요체 존댓말(~해요/~예요/~거든요/~드려요)로만 씁니다.** 메모가 반말로 적혀 있어도 그대로 베끼지 말고 해요체로 다듬으세요(예: “들고 다니기 좋더라” → “들고 다니기 좋아요”). '~입니다' 설명체, AI 티 나는 요약·설명 금지.
 3. 한 자막은 18~24자, 길면 줄바꿈(\\n)으로 최대 2줄. 이모지·해시태그·영어 금지.
 4. 메모·발췌에 없는 가격·수치·성능·순위를 절대 지어내지 마세요. 재료가 모자라면 담백한 연결 문장으로 채우세요.
 5. title 은 제품명을 살린 후킹 한 줄(20자 이내), badge 는 짧은 강조(12자 이내, 없으면 빈 문자열).
@@ -507,7 +505,7 @@ export async function generateProductCopy({ name = '', url = '', notes = '', cut
             const local = buildLocalProductLines({ name, notes: noteList, siteText, cuts: n });
             for (let i = 0; i < n; i++) if (!plan.lines[i]) plan.lines[i] = local[i] || local[local.length - 1] || '';
           }
-          return { lines: plan.lines, title: plan.title, badge: plan.badge, via: 'gemini', siteText, siteNotice, blocked };
+          return { lines: politeLines(plan.lines), title: plan.title ? toHaeyo(plan.title) : '', badge: plan.badge, via: 'gemini', siteText, siteNotice, blocked };
         }
       }
     } catch (e) {

@@ -1,5 +1,5 @@
 // render.js — 9:16 프레임 합성 (미리보기·내보내기 공용)
-import { state, getAsset, locate, clipDur, mosaicOf, kfOf, clipIsContain, totalDuration } from './state.js';
+import { state, getAsset, locate, clipDur, mosaicOf, kfOf, clipIsContain, totalDuration, segTimes } from './state.js';
 import { videoFor, imageFor } from './media.js';
 import { clamp, hexToRgba } from './util.js';
 import { gradeOf, motionCam, transitionDur, easeOut, textAnimState, textAnimOf } from './fx.js';
@@ -491,15 +491,23 @@ function drawTexts(ctx, t, opts = {}) {
   if (track) lastRects = [];
   const alpha = clamp(opts.alpha == null ? 1 : opts.alpha, 0, 1);
   const animate = opts.animate !== false;
-  const active = p.segments.filter((s) => t >= s.start - 0.0001 && t < s.end - 0.0001);
+  const keys = ['title', 'badge', 'subtitle'];
+  // 제목·배지는 자기 시간(seg.t[key])을 가질 수 있습니다 — 블록 하나만 움직이도록. (v15d)
+  const active = p.segments.filter((s) => keys.some((k) => {
+    if (!s[k] || !String(s[k]).trim()) return false;
+    const tt = segTimes(s, k);
+    return t >= tt.start - 0.0001 && t < tt.end - 0.0001;
+  }));
   for (const seg of active) {
-    for (const key of ['title', 'badge', 'subtitle']) {
+    for (const key of keys) {
       const text = seg[key];
       if (!text || !String(text).trim()) continue;
+      const tt = segTimes(seg, key);
+      if (t < tt.start - 0.0001 || t >= tt.end - 0.0001) continue;
       const st = p.texts[key];
       const pos = (seg.pos && seg.pos[key]) || { x: st.x, y: st.y };
       // 컷이 시작하면 글자가 살짝 떠오르며/톡 튀며 나타납니다(기본: 부드럽게 떠오르기).
-      const anim = animate ? textAnimState(textAnimOf(p, key), t - seg.start) : { alpha: 1, s: 1, dy: 0 };
+      const anim = animate ? textAnimState(textAnimOf(p, key), t - tt.start) : { alpha: 1, s: 1, dy: 0 };
       const a = alpha * anim.alpha;
       if (a <= 0.002) continue;
       let rect = null;

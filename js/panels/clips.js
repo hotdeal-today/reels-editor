@@ -12,6 +12,7 @@ import { applyCaptions } from '../productreel.js';
 import { loadAiSettings } from '../gemini.js';
 import { splitAtPlayhead } from '../splitter.js';
 import { moveClipOrder, moveClipTo } from '../ripple.js';
+import { autoSplitLongClips, longClipCount, AUTO_CUT } from '../autocut.js';
 import {
   MOTIONS, MOTION_SHORT, TRANSITIONS, GRADES, TEXT_ANIMS,
   autoAssignMotions, transitionDur, textAnimOf,
@@ -81,6 +82,7 @@ export function initClipsPanel(el) {
         </div>
         <div class="sec-note" style="margin:6px 0 0">
           <b>릴스 자동 만들기</b> — 컷 길이 · 제목 · 자막 · 기본 모션 · 효과음 · 나레이션(1:1 초)까지 한 번에 세팅하고 바로 재생합니다.
+          <b>4.5초가 넘는 긴 영상</b>은 장면이 바뀌는 곳에서 <b>약 3초 컷</b>으로 먼저 나누고, 나뉜 컷마다 자막·나레이션·효과음을 1:1로 넣습니다.
           마음에 안 드는 곳만 <b>2번 제목·자막</b>, <b>3번 음성·효과</b>에서 고친 뒤 <b>4번 내보내기</b>로 가면 됩니다.
         </div>
         <div class="ai-status hidden" id="prodStatus"></div>
@@ -1356,10 +1358,23 @@ async function oneClickReel() {
   try {
     // 1) 컷 길이 — 목표 총 길이에 맞춤
     try { autoFitCuts(target); } catch (e) { console.warn(e); }
+    // 1-1) 긴 영상은 약 3초 컷으로 자동 분할 (13.2초 1개 → 5컷)
+    //      자막·나레이션·효과음은 이 컷 수에 1:1로 들어갑니다. (v15d)
+    let cutNote = '';
+    try {
+      if (longClipCount() > 0) {
+        const cr = await autoSplitLongClips({ onStatus: (m) => prodStatus(m, 'warn') });
+        if (cr.added > 0) {
+          cutNote = ` · 긴 영상 ${cr.split}개를 3초 컷으로 ${cr.added}칸 나눔`;
+          emit('project', { panels: ['clips', 'text'], select: false });
+        }
+      }
+    } catch (e) { console.warn('자동 컷 분할 실패', e); }
     // 2) 기본 모션·전환
     try {
       autoAssignMotions(p.clips, { force: true });
-      p.clips.forEach((c, i) => { if (i > 0 && (!c.transition || c.transition === 'cut')) c.transition = 'fade'; });
+      // 한 장면을 이어 자른 컷(splitCont)은 페이드를 넣지 않습니다(깜빡임 방지).
+      p.clips.forEach((c, i) => { if (i > 0 && !c.splitCont && (!c.transition || c.transition === 'cut')) c.transition = 'fade'; });
     } catch (e) { console.warn(e); }
     // 3) 제품 정보 → 자막 (없으면 영상·사진 장면 → 기본 후기). 자막 칸은 클립 경계와 정확히 같습니다)
     const cuts = p.clips.length;
@@ -1380,7 +1395,11 @@ async function oneClickReel() {
     p.audio.sfx = [];
     const addSfx = (key, t, volume) => p.audio.sfx.push({ id: uid('sfx'), key, t: Math.max(0, Math.round(t * 100) / 100), volume });
     addSfx('jjan', 0.08, 85);
-    for (let i = 1; i < Math.min(p.clips.length, 6); i++) addSfx('swish', clipStart(i), 65);
+    for (let i = 1; i < p.clips.length; i++) {
+      // 컷마다 전환 효과음 — 8컷이 넘으면 앞에서부터 8개만(소리가 겹치지 않게)
+      if (i > 7) break;
+      addSfx('swish', clipStart(i), 65);
+    }
     p.audio.sfx.sort((a, b) => a.t - b.t);
     mixDirty();
     ensureSegments();
@@ -1398,7 +1417,7 @@ async function oneClickReel() {
       ttsNote = ' · 나레이션은 3번에서 Gemini 키로 만들 수 있어요';
     }
     emit('project', { panels: ['clips', 'text', 'audio'], select: false });
-    prodStatus(`릴스 자동 세팅 완료 — 컷 ${p.clips.length}개 · 자막 ${res.lines.length}개${ttsNote}. 바로 재생해 보고 2·3번에서 고치세요.`, 'ok');    emit('toast', { msg: `릴스 자동 세팅 완료 — 컷 ${p.clips.length}개 · 자막 ${res.lines.length}개${ttsNote}`, type: 'ok' });
+    prodStatus(`릴스 자동 세팅 완료 — 컷 ${p.clips.length}개${cutNote} · 자막 ${res.lines.length}개${ttsNote}. 바로 재생해 보고 2·3번에서 고치세요.`, 'ok');    emit('toast', { msg: `릴스 자동 세팅 완료 — 컷 ${p.clips.length}개 · 자막 ${res.lines.length}개${ttsNote}`, type: 'ok' });
     seek(0);
     setTimeout(() => { play().catch(() => {}); }, 320);
   } catch (e) {
@@ -1456,11 +1475,22 @@ async function makeProductCaptions() {
   const notes = p.product.notes;
   const emptyInfo = !name && !notes && !url;
   const btn = $('#prodMake', pane);
-  const cuts = p.clips.length;
   prodRunning = true;
   if (btn) { btn.disabled = true; btn.textContent = '자막 만드는 중…'; }
   prodStatus(emptyInfo ? '제품 정보 없이 올린 영상·사진 장면으로 자막을 만드는 중…' : '제품 정보로 자막을 만드는 중…', 'warn');
+  let cutNote = '';
   try {
+    // 긴 영상은 먼저 약 3초 컷으로 나누고, 나뉜 컷 수에 1:1로 자막을 만듭니다. (v15d)
+    if (longClipCount() > 0) {
+      try {
+        const cr = await autoSplitLongClips({ onStatus: (m) => prodStatus(m, 'warn') });
+        if (cr.added > 0) {
+          cutNote = ` · 긴 영상 ${cr.split}개를 3초 컷으로 ${cr.added}칸 나눔`;
+          emit('project', { panels: ['clips', 'text'], select: false });
+        }
+      } catch (e) { console.warn('자동 컷 분할 실패', e); }
+    }
+    const cuts = p.clips.length;
     const res = await generateProductCopy({
       name, url, notes, cuts,
       ...visualHints(p),
@@ -1476,7 +1506,7 @@ async function makeProductCaptions() {
     emit('project', { panels: ['clips', 'text', 'audio'], select: false });
     const via = { gemini: 'Gemini', 'local+site': '사이트 본문', local: '메모', video: '영상·사진 화면(Gemini)', default: '기본 후기 틀' }[res.via] || res.via;
     prodStatus(
-      `자막 ${n}개를 ${via} 기준으로 만들었습니다 · 나레이션 시간도 1:1로 맞췄습니다`
+      `자막 ${n}개를 ${via} 기준으로 만들었습니다${cutNote} · 나레이션 시간도 1:1로 맞췄습니다`
       + `${res.siteNotice ? ` · ${res.siteNotice}` : ''}`,
       res.siteNotice ? 'warn' : 'ok',
     );

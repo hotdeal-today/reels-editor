@@ -9,6 +9,7 @@
 //  이 파일은 블로그 사진의 '앞뒤 문단 + 소제목' 문맥만으로 자막을 만듭니다.
 //  (Gemini 키가 없어도 원클릭 결과가 사진과 1:1로 맞도록 하는 것이 목적)
 import { checkCaption, topicKindOf, isPlaceKind, topicKind, hasEvalWord, CAPTION_LIMIT } from './formula.js';
+import { toHaeyo } from './tone.js';
 
 export const LINE_LIMIT = 14;      // 공백 제외 4~14자 (인스타 자막 5원칙 · 앱 CAPTION_LIMIT)
 const MIN_LEN = 4;
@@ -74,7 +75,8 @@ export function toSpoken(input) {
     if (/(습니다|입니다)$/.test(t)) return '';
   }
   if (/입니다$/.test(t)) t = t.replace(/입니다$/, '이에요');
-  return t;
+  // (v15d) 남은 반말·메모체 말끝은 해요체로 다듬습니다 — 자막은 항상 존댓말.
+  return toHaeyo(t);
 }
 
 /** 말끝 종류 — 같은 말끝이 2컷 연속 나오지 않게 하는 데 씁니다. */

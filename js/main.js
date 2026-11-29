@@ -13,6 +13,7 @@ import { initTimeline, renderTimeline, setPlayhead } from './timeline.js';
 import { initPlayer, togglePlay, play, pause, seek, requestRender, resizeCanvas, setMuted } from './player.js';
 import { hitTestText, mosaicHitInfo, mosaicRect, setMosaicDragging } from './render.js';
 import { buildMix } from './audio.js';
+import { autoSplitLongClips, planCuts, detectSceneTimes, longClipCount } from './autocut.js';
 import { cleanNarrationTrack, syncNarrationToSegments, narrationReport, buildNarration, adoptNarrationVoice, syncReport, tightSegments, fitNarrationToSegments } from './narration.js';
 import { splitAtPlayhead } from './splitter.js';
 import { moveClipTo } from './ripple.js';
@@ -65,6 +66,7 @@ async function boot() {
   // 디버깅용 (읽기 전용 참고): 콘솔에서 현재 상태 확인
   window.__reels = {
     state, totalDuration, render: () => requestRender(), seek, mix: () => buildMix(totalDuration()),
+    autoCut: { split: autoSplitLongClips, plan: planCuts, scenes: detectSceneTimes, long: longClipCount },
     narration: {
       report: narrationReport, sync: syncNarrationToSegments, clean: cleanNarrationTrack, build: buildNarration,
       // 음성 길이에 맞춰 자막·컷을 늘리기(리플) — 정상 동작이면 verify().maxDiff 0

@@ -62,7 +62,7 @@ export function initTextPanel(el) {
       </div>
       <div class="seg-hint" id="posLinkHint">자막을 하나 끌거나 X·Y를 바꾸면 모든 구간 자막이 같은 위치로 일렬 정렬됩니다.</div>
       <div class="seg-list" id="segList"></div>
-      <div class="seg-hint">타임라인의 자막 블록을 끌어 옮기거나 양 끝을 끌면 시간이 0.1초 단위로 바뀌고, 나레이션도 같이 따라갑니다. 미리보기에서 글자를 끌면 위치가 바뀝니다.</div>
+      <div class="seg-hint">타임라인의 자막 블록을 끌어 옮기거나 양 끝을 끌면 그 블록만 0.1초 단위로 바뀌고, 나레이션도 그 자막만 따라갑니다(다른 줄은 그대로). 미리보기에서 글자를 끌면 위치가 바뀝니다.</div>
     </div>
   `;
 

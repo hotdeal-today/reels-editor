@@ -187,10 +187,14 @@ export function moveClipBoundary(i, wantStart) {
 }
 
 /**
- * 구간의 시작·끝을 바꿉니다.
+ * 구간(자막) 블록 하나의 시간을 바꿉니다. (v15d)
+ *  · 이 블록만 바뀝니다. 클립 길이를 바꾸지도, 다른 구간을 밀지도 않습니다.
+ *    (예전에는 자막 수 = 클립 수이면 자막 끝을 끌 때 그 클립 길이가 바뀌어
+ *     뒤의 모든 클립·자막·제목·배지가 함께 밀렸습니다.)
+ *  · '뒤 당기기(rippleClose)'는 여기서 쓰지 않습니다 — 다른 줄은 그대로 둡니다.
  * @param {string} id 구간 id
  * @param {{start?:number, end?:number, move?:number}} want
- *   start = 왼쪽 끝만, end = 오른쪽 끝만(뒤 블록 리플), move = 시작 시간을 옮기되 길이는 유지
+ *   start = 왼쪽 끝만, end = 오른쪽 끝만, move = 시작 시간을 옮기되 길이는 유지
  */
 export function setSegmentTimes(id, want = {}) {
   const p = state.project;
@@ -199,101 +203,27 @@ export function setSegmentTimes(id, want = {}) {
   const i = segs.findIndex((s) => s.id === id);
   if (i < 0) return null;
   const seg = segs[i];
-  const clips = p.clips || [];
-  const onePerCut = clips.length > 0 && clips.length === segs.length;
-  const done = () => {
-    const s = segById(id);
-    return s ? { seg: s, start: s.start, end: s.end } : null;
-  };
-
-  // ── 자막 = 컷 1:1인 경우: 자막의 양 끝을 끄는 것은 그 컷의 길이를 바꾸는 것 ──
-  if (onePerCut) {
-    const clip = clips[i];
-    const cStart = clipStart(i);
-    const curDur = clipDur(clip);
-    if (want.move != null) {
-      if (i === 0) {
-        // 첫 컷은 0초에서 시작합니다 — 시작을 옮기는 대신 앞부분만 덜어냅니다.
-        const target = Math.max(CLIP_MIN, curDur - snapSec(want.move));
-        if (Math.abs(target - curDur) > 0.001) {
-          setClipDuration(clip, target, { side: 'start' });
-          realignSegmentsToCuts();
-        }
-        return done();
-      }
-      if (moveClipBoundary(i, want.move)) realignSegmentsToCuts();
-      return done();
-    }
-    if (want.end != null) {
-      const target = Math.max(CLIP_MIN, snapSec(want.end) - cStart);
-      if (growClipTo(clip, target)) {
-        realignSegmentsToCuts();
-      }
-      return done();
-    }
-    if (want.start != null) {
-      if (i > 0) {
-        if (moveClipBoundary(i, want.start)) realignSegmentsToCuts();
-      } else {
-        const target = Math.max(CLIP_MIN, curDur - snapSec(want.start));
-        if (Math.abs(target - curDur) > 0.001) {
-          setClipDuration(clip, target, { side: 'start' });
-          realignSegmentsToCuts();
-        }
-      }
-      return done();
-    }
-    return done();
-  }
-
-  // ── 자막 트랙 단독 편집(컷과 1:1이 아닐 때): 뒤 블록을 밀며 리플 ──
-  const prev = segs[i - 1] || null;
-  const next = segs[i + 1] || null;
-  const list = segs.slice();
+  const dur = totalDuration();
+  const len = Math.max(SEG_MIN, (Number(seg.end) || 0) - (Number(seg.start) || 0));
 
   if (want.move != null) {
-    const len = Math.max(SEG_MIN, r2(seg.end - seg.start));
-    let start = Math.max(0, snapSec(want.move));
-    if (prev) start = Math.max(start, prev.end);
-    start = r2(start);
-    const end = r2(start + len);
-    const delta = end - seg.end;
-    seg.start = start;
-    seg.end = end;
-    if (delta > 0.001) shiftSegmentsFrom(list, i + 1, delta);
-    commitSegments(list);
-    ensureVideoCovers(Math.max(end, ...list.map((s) => s.end)));
-    return done();
-  }
-
-  if (want.end != null) {
-    const end = Math.max(seg.start + SEG_MIN, snapSec(want.end));
-    const delta = r2(end - seg.end);
-    seg.end = r2(end);
-    if (delta > 0.001) {
-      shiftSegmentsFrom(list, i + 1, delta);
-      commitSegments(list);
-      ensureVideoCovers(Math.max(end, ...list.map((s) => s.end)));
-    } else if (delta < -0.001) {
-      // 바로 뒤에 붙어 있던 블록만 함께 당깁니다(떨어진 블록은 그대로 → 빈 공간).
-      // '뒤 당기기'를 끄면 빈 공간이 남습니다.
-      const pull = !p || p.rippleClose !== false;
-      if (pull && next && Math.abs(next.start - (seg.end - delta)) < 0.06) shiftSegmentsFrom(list, i + 1, delta);
-      commitSegments(list);
-    } else {
-      commitSegments(list);
-    }
-    return done();
-  }
-
-  if (want.start != null) {
-    let start = Math.min(Math.max(0, snapSec(want.start)), seg.end - SEG_MIN);
-    if (prev) start = Math.max(start, prev.end);
+    const maxStart = Math.max(0, (dur > 0 ? dur - SEG_MIN : Number(want.move) || 0));
+    const start = Math.max(0, Math.min(snapSec(want.move), maxStart));
     seg.start = r2(start);
-    commitSegments(list);
-    return done();
+    seg.end = r2(start + Math.min(len, dur > 0 ? Math.max(SEG_MIN, dur - start) : len));
+  } else if (want.start != null) {
+    let start = Math.max(0, snapSec(want.start));
+    if (dur > 0) start = Math.min(start, dur - SEG_MIN);
+    start = Math.min(start, seg.end - SEG_MIN);
+    seg.start = r2(Math.max(0, start));
+  } else if (want.end != null) {
+    let end = Math.max(seg.start + SEG_MIN, snapSec(want.end));
+    if (dur > 0) end = Math.min(end, dur);
+    seg.end = r2(Math.max(seg.start + SEG_MIN, end));
   }
-  return done();
+  commitSegments(segs);
+  const done = segById(id);
+  return done ? { seg: done, start: done.start, end: done.end } : null;
 }
 
 /**
@@ -326,6 +256,11 @@ export function fitSegmentsToVoices({ pad = 0.06, maxGrow = 180, only = null } =
       grew++;
       added += r.end - before;
     }
+  }
+  // 자막을 음성 끝까지 늘리면 화면도 그 끝까지 덮이게 마지막 컷만 늘립니다.
+  if (grew) {
+    const endAll = Math.max(...((p.segments || []).map((s) => Number(s.end) || 0)), 0);
+    if (endAll > 0) ensureVideoCovers(endAll);
   }
   return { grew, added: r2(added) };
 }
@@ -383,7 +318,17 @@ export function splitClipAt(index, at) {
       end: r2(segA0.end),
       pos: JSON.parse(JSON.stringify(segA0.pos || {})),
     };
+    // 제목·배지의 따로 잡은 시간은 이어받지 않습니다(나뉜 구간 시간을 그대로 따름).
+    delete segB.t;
     segA.end = r2(at);
+    if (segA.t) {
+      for (const k of Object.keys(segA.t)) {
+        const o = segA.t[k];
+        if (!o) continue;
+        if (Number(o.start) >= at) delete segA.t[k];
+        else o.end = Math.min(Number(o.end) || 0, at);
+      }
+    }
     const list = segsBefore.slice();
     list.splice(index + 1, 0, segB);
     commitSegments(list);
