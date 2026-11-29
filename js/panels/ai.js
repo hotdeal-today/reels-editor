@@ -56,6 +56,7 @@ export function initAiPanel(el) {
           <label style="flex:0 0 auto">사진 길이</label>
           <select id="blogImageDur" style="flex:1 1 90px">
             <option value="2.2">2.2초</option>
+            <option value="2.5">2.5초</option>
             <option value="2.6" selected>2.6초</option>
             <option value="3.2">3.2초</option>
           </select>
