@@ -1320,6 +1320,7 @@ function productInfoEmpty(p) {
 function visualHints(p) {
   return {
     clipNames: (p.clips || []).map((c) => c.name || ''),
+    kinds: (p.clips || []).map((c) => c.kind || ''),
     title: p.name && p.name !== '새 릴스' ? p.name : '',
   };
 }

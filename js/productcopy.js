@@ -37,8 +37,8 @@ const FILLERS = [
 const REVIEW_HOOKS = [
   '이거 궁금하셨죠, 먼저 보여드릴게요',
   '영상으로 하나씩 보여드릴게요',
+  '사진으로 하나씩 보여드릴게요',
   '직접 찍은 장면부터 볼까요',
-  '사진으로만 봐도 느낌 오시죠',
   '끝까지 보시면 도움이 되실 거예요',
 ];
 const REVIEW_BODIES = [
@@ -87,19 +87,28 @@ function pickUnused(pool, used, start) {
  *  · 도입(후킹) 1 + 장면 설명(컷 수-2) + CTA 1. 같은 문장은 반복하지 않습니다.
  * @returns {string[]} 자막 문장 배열(길이 = cuts)
  */
-export function buildDefaultReviewLines({ name = '', cuts = 6, clipNames = [] } = {}) {
+export function buildDefaultReviewLines({ name = '', cuts = 6, clipNames = [], kinds = [] } = {}) {
   const n = Math.max(1, Math.round(Number(cuts) || 1));
   const seed = n + String((clipNames || []).join('')).length;
-  const hook = name ? `${clean(name)}, 먼저 보여드릴게요` : pickUnused(REVIEW_HOOKS, new Set(), seed);
+  const list = Array.isArray(kinds) ? kinds : [];
+  const hasVideo = list.includes('video') || !list.length;
+  const hasPhoto = list.includes('image') || !list.length;
+  // 컷 구성에 없는 말(영상/사진)은 빼고 고릅니다.
+  const okLine = (l) => (hasVideo || !/영상|움직이는/.test(l)) && (hasPhoto || !/사진/.test(l));
+  const firstVideo = list[0] ? list[0] === 'video' : null;
+  const hookPool = REVIEW_HOOKS.filter(okLine).filter((l) => (firstVideo === true ? !/사진/.test(l) : firstVideo === false ? !/영상/.test(l) : true));
+  const bodyPool = REVIEW_BODIES.filter(okLine);
+  const ctaPool = REVIEW_CTAS.filter(okLine);
+  const hook = name ? `${clean(name)}, 먼저 보여드릴게요` : pickUnused(hookPool.length ? hookPool : REVIEW_HOOKS, new Set(), seed);
   if (n === 1) return [wrapLine(hook)];
   const used = new Set([hook]);
   const out = [wrapLine(hook)];
   for (let i = 0; i < n - 2; i++) {
-    const line = pickUnused(REVIEW_BODIES, used, seed + i);
+    const line = pickUnused(bodyPool.length ? bodyPool : REVIEW_BODIES, used, seed + i);
     used.add(line);
     out.push(wrapLine(line));
   }
-  const cta = pickUnused(REVIEW_CTAS, used, seed);
+  const cta = pickUnused(ctaPool.length ? ctaPool : REVIEW_CTAS, used, seed);
   out.push(wrapLine(cta));
   return out.slice(0, n);
 }
@@ -116,11 +125,11 @@ ${[title ? `제목: ${title}` : '', clipNames.length ? `파일명: ${clipNames.f
 [프레임] ${frameLabels.filter(Boolean).join(' / ') || '(첨부 이미지 순서대로)'}
 
 규칙
-1. 자막은 정확히 ${n}개. 흐름은 ① 고민/문제 제기 ② 핵심 매력·해결 ③ 디테일(구성·쓰임) ④ (화면에 보이는) 아쉬운 점 ⑤ CTA.
+1. 자막은 정확히 ${n}개. 순서는 고민/문제 제기 → 핵심 매력·해결 → 디테일(구성·쓰임) → (화면에 보이는) 아쉬운 점 → CTA 로 자연스럽게 이어지게. 컷이 적으면 단계를 합쳐도 됩니다.
 2. 화면에서 확인되는 것만 쓰세요. 확인되지 않은 제품명·가격·수치·성능·순위는 절대 지어내지 마세요.
 3. 장면이 애매하면 눈에 보이는 색·형태·움직임을 담백하게 묘사하세요(예: "손바닥만 한 크기예요"는 화면에 보일 때만).
 4. 말투는 20~30대 여성이 친구에게 말하듯 한 문장 구어체. '~입니다' 금지, AI 티 나는 요약·설명 금지.
-5. 한 자막은 18~24자, 길면 줄바꿈(\\n)으로 최대 2줄. 이모지·해시태그·영어 금지.
+5. 한 자막은 18~24자, 길면 줄바꿈 문자로 최대 2줄. 이모지·해시태그·영어 금지.
 6. title 은 장면을 살린 후킹 한 줄(20자 이내), badge 는 짧은 강조(12자 이내, 없으면 빈 문자열).
 7. 출력은 JSON 하나만:
 {"title":"...","badge":"...","lines":["자막1","자막2", ... ${n}개]}`;
@@ -131,10 +140,10 @@ ${[title ? `제목: ${title}` : '', clipNames.length ? `파일명: ${clipNames.f
  *  · 키가 있으면 프레임을 Gemini 에 보내 장면에 맞는 자막을 받고,
  *  · 키가 없거나 실패하면 기본 후기형 자막으로 즉시 채웁니다(멈추지 않음).
  */
-export async function generateVisualCopy({ name = '', cuts = 6, frames = null, clipNames = [], title = '', siteNotice = '', blocked = false, onStatus = () => {} } = {}) {
+export async function generateVisualCopy({ name = '', cuts = 6, frames = null, clipNames = [], kinds = [], title = '', siteNotice = '', blocked = false, onStatus = () => {} } = {}) {
   const n = Math.max(1, Math.round(Number(cuts) || 1));
   const s = loadAiSettings();
-  const local = buildDefaultReviewLines({ name, cuts: n, clipNames });
+  const local = buildDefaultReviewLines({ name, cuts: n, clipNames, kinds });
   const localTitle = name ? wrapLine(name, 20, 1) : rot(REVIEW_TITLES, n + String((clipNames || []).join('')).length);
   const fallback = (hint) => ({
     lines: local,
@@ -450,7 +459,7 @@ async function resolveTextModel(apiKey) {
  * 제품 정보로 자막을 만듭니다.
  * @returns {{lines:string[], title:string, badge:string, via:string, siteText:string, siteNotice:string, blocked:boolean}}
  */
-export async function generateProductCopy({ name = '', url = '', notes = '', cuts = 6, frames = null, clipNames = [], title = '', onStatus = () => {} } = {}) {
+export async function generateProductCopy({ name = '', url = '', notes = '', cuts = 6, frames = null, clipNames = [], kinds = [], title = '', onStatus = () => {} } = {}) {
   const n = Math.max(1, Math.round(Number(cuts) || 1));
   const noteList = splitNotes(notes);
   let siteText = '';
@@ -470,7 +479,7 @@ export async function generateProductCopy({ name = '', url = '', notes = '', cut
   const thinSite = !noteList.length && !!siteText && baseFacts.features.length < 2 && baseFacts.numbers.length < 1;
   if (!noteList.length && (!siteText || thinSite)) {
     return await generateVisualCopy({
-      name, cuts: n, frames, clipNames, title,
+      name, cuts: n, frames, clipNames, kinds, title,
       siteNotice: thinSite ? VISUAL_THIN_HINT : siteNotice,
       blocked: blocked || thinSite,
       onStatus,
