@@ -578,9 +578,9 @@ export function renderFrame(ctx, t, opts = {}) {
       if (on) {
         const q = clamp(loc.local / T, 0, 1);
         const prevDur = clipDur(prev);
-        // ① 나가는 컷 — 마지막 프레임과 그 순간의 글자
+        // ① 나가는 컷 — 마지막 프레임. 글자는 전환 앞부분에서 빨리 사라져 두 자막이 겹쳐 보이지 않게 합니다.
         drawClip(ctx, prev, Math.max(0, prevDur - 0.001), 1);
-        drawTexts(ctx, Math.max(0, loc.start - 0.001), { track: false });
+        drawTexts(ctx, Math.max(0, loc.start - 0.001), { track: false, alpha: 1 - easeOut(clamp(q / 0.4, 0, 1)) });
         // ② 들어오는 컷 — 크로스 페이드 · 줌 · 슬라이드
         drawClip(ctx, loc.clip, loc.local, 1, { type, q });
         const tAlpha = type === 'slide' ? clamp((q - 0.25) / 0.75, 0, 1) : easeOut(q);
