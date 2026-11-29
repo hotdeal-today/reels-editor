@@ -110,13 +110,8 @@ export function initAiPanel(el) {
     <div class="sec">
       <div class="sec-head">📝 5채널 캡션 확인·수정 <span class="count">클립·인스타·유튜브·페이스북·스레드</span></div>
       <div class="card ai-card">
-        <div class="row">
-          <label>블로그 URL</label>
-          <input type="text" class="grow" id="capUrl" placeholder="https://blog.naver.com/… (선택)" spellcheck="false" autocomplete="off">
-          <button class="btn tiny" id="capFetch" type="button">가져오기 시도</button>
-        </div>
-        <div class="sec-note" style="margin:6px 0 7px">
-          위 <b>📥 블로그 URL</b>에서 불러오면 이 칸이 자동으로 채워집니다. 본문을 직접 붙여넣어도 됩니다.
+        <div class="sec-note" style="margin:0 0 7px">
+          위 <b>📥 블로그 URL</b> 한 칸에서 불러오면 제목·본문이 자동으로 채워집니다. 본문을 직접 붙여넣어도 됩니다.
           (URL만 무료 텍스트 추출 서비스로 전달되고, 사진·본문은 이 브라우저 안에서만 처리됩니다.)
         </div>
         <textarea id="capBody" class="ai-textarea" rows="6" placeholder="블로그 본문을 붙여넣으세요 (제목 + 본문)"></textarea>
@@ -984,6 +979,12 @@ function capStatus(msg, type = '') {
   box.textContent = msg;
 }
 
+/** 캡션에 쓸 블로그 주소 — 5번 맨 위 URL 한 칸을 씁니다. */
+function capUrlValue() {
+  const el = $('#capUrl', pane) || $('#blogUrl', pane);
+  return String((el && el.value) || loadCaptionState().url || '').trim();
+}
+
 function initCaptions() {
   capState = loadCaptionState();
   const urlEl = $('#capUrl', pane);
@@ -993,11 +994,11 @@ function initCaptions() {
   renderCapMeta();
   renderCaptions();
 
-  urlEl.addEventListener('change', () => {
+  if (urlEl) urlEl.addEventListener('change', () => {
     capState.url = urlEl.value.trim();
     saveCaptionState({ url: capState.url });
   });
-  bodyEl.addEventListener('input', () => {
+  if (bodyEl) bodyEl.addEventListener('input', () => {
     capState.body = bodyEl.value;
     renderCapMeta();
     clearTimeout(capSaveTimer);
@@ -1008,7 +1009,7 @@ function initCaptions() {
   $('#capCopyPrompt', pane)?.addEventListener('click', async () => {
     const body = ($('#capBody', pane).value || '').trim();
     if (!body) { capStatus('본문을 먼저 붙여넣어 주세요.', 'err'); return; }
-    const text = buildCaptionPrompt(body, { url: ($('#capUrl', pane).value || '').trim() });
+    const text = buildCaptionPrompt(body, { url: capUrlValue() });
     const ok = await copyPlain(text);
     capStatus(ok ? '프롬프트를 복사했습니다. 무료 ChatGPT·Gemini 채팅에 붙여넣고, 받은 결과를 아래 칸에 붙여넣으세요.' : '복사가 막혔습니다. [보기]를 눌러 직접 복사해 주세요.', ok ? 'ok' : 'warn');
   });
@@ -1017,7 +1018,7 @@ function initCaptions() {
     if (ta.classList.contains('hidden')) {
       const body = ($('#capBody', pane).value || '').trim();
       if (!body) { capStatus('본문을 먼저 붙여넣어 주세요.', 'err'); return; }
-      ta.value = buildCaptionPrompt(body, { url: ($('#capUrl', pane).value || '').trim() });
+      ta.value = buildCaptionPrompt(body, { url: capUrlValue() });
       ta.classList.remove('hidden');
     } else {
       ta.classList.add('hidden');
@@ -1120,10 +1121,11 @@ function mergeCaptions(caps, { onlyEmpty = false } = {}) {
 
 async function fetchBlogInto() {
   if (capBusy) return;
-  const input = $('#capUrl', pane).value;
-  const url = normalizeBlogUrl(input);
+  const input = $('#capUrl', pane) || $('#blogUrl', pane);
+  const url = normalizeBlogUrl((input && input.value) || '');
   if (!url) { capStatus('블로그 주소를 먼저 입력해 주세요.', 'err'); return; }
-  $('#capUrl', pane).value = url;
+  if (input === $('#blogUrl', pane)) { loadBlogOneStop(); return; }
+  if (input) input.value = url;
   capState.url = url;
   const btn = $('#capFetch', pane);
   capBusy = true;
@@ -1177,7 +1179,7 @@ async function generateCaptions() {
         const raw = await askGeminiText({
           apiKey: s.apiKey,
           model,
-          prompt: buildCaptionPrompt(body, { url: ($('#capUrl', pane).value || '').trim(), title, keywords }),
+          prompt: buildCaptionPrompt(body, { url: capUrlValue(), title, keywords }),
         });
         caps = parseCaptions(raw, { body, title, keywords });
       } catch (e) {
@@ -1185,13 +1187,13 @@ async function generateCaptions() {
       }
     }
     if (!caps) {
-      const local = buildLocalCaptions({ title, body, hashtags: [], url: ($('#capUrl', pane).value || '').trim() });
+      const local = buildLocalCaptions({ title, body, hashtags: [], url: capUrlValue() });
       caps = parseCaptions(JSON.stringify(local), { body, title, keywords: local.keywords });
     }
     mergeCaptions(caps);
     const n = CAPTION_CHANNELS.filter((c) => (caps[c.id] || '').trim()).length;
     capStatus(`5채널 캡션 준비 완료 — ${n}개 채널${s.apiKey ? '' : ' (Gemini 키가 없어 본문 기반으로 만들었습니다)'}. 각 칸에서 고치고 📋 복사하세요.`, n === 5 ? 'ok' : 'warn');
-    const nu = $('#capUrl', pane).value.trim();
+    const nu = capUrlValue();
     if (nu) saveCaptionState({ url: nu });
   } catch (e) {
     capStatus(e.message || '캡션을 만들지 못했습니다.', 'err');

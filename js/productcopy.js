@@ -302,6 +302,17 @@ export async function generateProductCopy({ name = '', url = '', notes = '', cut
     return { lines: [], title: '', badge: '', via: 'none', siteText: '', siteNotice: siteNotice || '제품명과 특장점 메모를 먼저 적어 주세요.', blocked };
   }
 
+  // 사이트 본문만 있는 경우 — 뽑아낸 제품 문구가 너무 적으면 지어내지 않고 메모를 요청합니다.
+  if (!noteList.length && siteText) {
+    const facts = collectProductFacts({ name, notes: [], siteText });
+    if (facts.features.length < 2 && facts.numbers.length < 1) {
+      return {
+        lines: [], title: '', badge: '', via: 'local+site', siteText, blocked: true,
+        siteNotice: '사이트에서 제품 특징을 거의 찾지 못했어요(사진·동영상 위주거나 차단된 페이지). 상세페이지의 주요 문구를 ‘특장점 메모’ 칸에 붙여넣어 주세요.',
+      };
+    }
+  }
+
   const s = loadAiSettings();
   if (s.apiKey) {
     try {

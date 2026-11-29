@@ -1429,7 +1429,7 @@ async function makeProductCaptions() {
     emit('project', { panels: ['clips', 'text', 'audio'], select: false });
     const via = { gemini: 'Gemini', 'local+site': '사이트 본문', local: '메모' }[res.via] || res.via;
     prodStatus(
-      `자막 ${n}개를 ${via}로 만들었습니다 · 나레이션 시간도 1:1로 맞췄습니다`
+      `자막 ${n}개를 ${via} 기준으로 만들었습니다 · 나레이션 시간도 1:1로 맞췄습니다`
       + `${res.siteNotice ? ` · ${res.siteNotice}` : ''}`,
       res.siteNotice ? 'warn' : 'ok',
     );
