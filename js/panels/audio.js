@@ -13,6 +13,7 @@ import {
 import {
   narrationRate, setNarrationRate, narrationReport, buildNarration, narrationVoiceNow, fitCutsToVoice,
   syncNarrationToSegments, cleanNarrationTrack, voiceFor, voiceIsStale, segmentNarrationText, tightSegments, syncReport,
+  fitNarrationToSegments,
 } from '../narration.js';
 import { setSegmentTimes, narrLinked, setNarrLink, growSegmentToVoice } from '../linkage.js';
 import { planSummary, voiceContent } from '../voicelayout.js';
@@ -416,6 +417,16 @@ function renderNarSegList(rep) {
   }).join('');
 }
 
+/**
+ * 음성을 새로 넣은 직후 — 자막보다 음성이 길면 자막·컷을 음성 끝까지 늘립니다(리플).
+ * 여기서 하지 않으면 화면에는 '잘림'으로 보이고 재생·내보내기 직전에야 늘어납니다.
+ */
+function fitAfterVoice() {
+  const r = fitNarrationToSegments({ pad: 0.06 });
+  if (r.grew) { mixDirty(); persist(); }
+  return r;
+}
+
 /** 3번 목록의 시작·끝 숫자 칸 — 자막 구간을 직접 고칩니다(나레이션은 따라옵니다). */
 function onSegTimeInput(e) {
   const t0 = e.target.dataset.narsegt0;
@@ -565,6 +576,7 @@ async function onSegAction(e) {
       if (!done.blob.size) throw new Error('녹음된 소리가 없습니다.');
       voiceClips().filter((v) => v.segId === seg.id).forEach((v) => removeVoiceClip(v.id, { forget: true }));
       await addVoiceClip({ blob: done.blob, name: voiceAssetName(seg, '녹음'), start: seg.start, segId: seg.id, kind: 'mic', text });
+      fitAfterVoice();
       renderNarration();
       emit('project', { panels: ['audio'] });
       narStatus('녹음을 이 구간에 넣었습니다.', 'ok');
@@ -588,6 +600,7 @@ async function onSegAction(e) {
       try {
         voiceClips().filter((v) => v.segId === seg.id).forEach((v) => removeVoiceClip(v.id, { forget: true }));
         await addVoiceClip({ blob: f, name: f.name.replace(/\.[a-z0-9]+$/i, '') || voiceAssetName(seg, '음성'), start: seg.start, segId: seg.id, kind: 'file', text });
+        fitAfterVoice();
         renderNarration();
         emit('project', { panels: ['audio'] });
         narStatus('외부 TTS 파일을 이 구간에 넣었습니다.', 'ok');
