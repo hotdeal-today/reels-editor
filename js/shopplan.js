@@ -480,8 +480,8 @@ export function mergePlan(raw, base) {
   plan.hook = {
     direction: clean(h.direction) || base.hook.direction,
     shot: clean(h.shot) || base.hook.shot,
-    sub1: fitCaption(h.sub1 || base.hook.sub1) || base.hook.sub1,
-    sub2: fitCaption(h.sub2 || base.hook.sub2) || base.hook.sub2,
+    sub1: fitCaption(toHaeyo(h.sub1 || '')) || base.hook.sub1,
+    sub2: fitCaption(toHaeyo(h.sub2 || '')) || base.hook.sub2,
   };
 
   const clips = Array.isArray(obj.clips) ? obj.clips : [];
@@ -512,7 +512,7 @@ export function mergePlan(raw, base) {
   const tl = Array.isArray(obj.timeline) ? obj.timeline : [];
   plan.timeline = base.timeline.map((t, i) => {
     const g = tl[i] && typeof tl[i] === 'object' ? tl[i] : {};
-    const sub = fitCaption(g.sub || '') || t.sub;
+    const sub = fitCaption(toHaeyo(clean(g.sub || ''))) || t.sub;
     const tts = toHaeyo(clean(g.tts || '') || '') || t.tts;
     return {
       ...t,
@@ -844,7 +844,7 @@ export function applyPlanToProject(plan, { ad = true } = {}) {
     const start = r2(t);
     const end = r2(t + b.dur);
     t = end;
-    const caption = fitCaption(b.sub) || fitCaption(i === 0 ? plan.hook.sub1 : '');
+    const caption = fitCaption(toHaeyo(clean(b.sub))) || fitCaption(i === 0 ? plan.hook.sub1 : '');
     const tts = toHaeyo(clean(b.tts || ''));
     return {
       id: uid('seg'),
