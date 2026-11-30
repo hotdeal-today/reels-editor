@@ -256,6 +256,23 @@ const TIPS = [
   '사용 속도: 00:07~00:11 실사용 구간은 1.0~1.2배속으로, 제품이 지나가는 동선이 눈에 보이게.',
 ];
 
+/** 계획서의 효과음 말(짠·두둥·쉭·딩동…)을 앱 내장 효과음 키로 바꿉니다. */
+export function sfxKeyOf(text) {
+  const t = String(text || '');
+  const TABLE = [
+    [/딩동|알림|포인트/, 'dingdong'],
+    [/짠|반짝|등장|강조/, 'jjan'],
+    [/쉭|휙|스우시|전환/, 'swish'],
+    [/두둥|임팩트|쿵|묵직/, 'ddoong'],
+    [/팝|뽕|터지/, 'pop'],
+    [/타닥|타이핑|자막.*찍/, 'tadak'],
+    [/찰칵|셔터|사진/, 'shutter'],
+    [/삐|비프|검열/, 'beep'],
+  ];
+  for (const [re, key] of TABLE) if (re.test(t)) return key;
+  return '';
+}
+
 // ── 글자 도구 ───────────────────────────────────────────
 const clean = (s) => String(s == null ? '' : s).replace(/\u00a0/g, ' ').replace(/[ \t]{2,}/g, ' ').trim();
 
@@ -521,6 +538,7 @@ export function mergePlan(raw, base) {
       sub,
       tts,
       sfx: clean(g.sfx) || t.sfx,
+      sfxKey: sfxKeyOf(g.sfx) || t.sfxKey,
       fx: clean(g.fx) || t.fx,
     };
   });
