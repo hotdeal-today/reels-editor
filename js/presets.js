@@ -23,6 +23,10 @@ export const PRESETS = [
     style: { color: '#ff7aa8', bg: { on: true, color: '#2a0f1a', opacity: 82, radius: 99, padX: 24, padY: 12 }, stroke: { on: false }, shadow: { on: true, color: '#000000', opacity: 50, x: 0, y: 4, blur: 12 } },
   },
   {
+    id: 'shop', name: '쇼핑 노랑 (검정 테두리)', sample: '노랑',
+    style: { color: '#ffe94a', bg: { on: false }, stroke: { on: true, color: '#000000', width: 8 }, shadow: { on: true, color: '#000000', opacity: 65, x: 0, y: 3, blur: 8 } },
+  },
+  {
     id: 'ref', name: '레퍼런스 화이트', sample: '화이트',
     style: { color: '#ffffff', bg: { on: false }, stroke: { on: true, color: '#0b0b0b', width: 6 }, shadow: { on: true, color: '#000000', opacity: 45, x: 0, y: 4, blur: 10 } },
   },

@@ -1200,3 +1200,41 @@ body.tl-dragging { user-select: none; cursor: ew-resize; }
 /* v14 탭 역할 분리 — 5번에서 3번으로 옮겨 온 AI 카드 */
 .ai-words-host:empty { display: none; }
 .ai-words-host > .sec { margin-top: 14px; }
+
+/* ── 쇼핑 숏폼 기획서 1~9번 카드 (2026-12-01) ───────────── */
+.shop-plan { margin-top: 10px; border: 1px solid var(--line-2); border-radius: var(--r-m); background: linear-gradient(180deg, rgba(255,216,77,.05), rgba(255,216,77,0) 120px), var(--panel-2); overflow: hidden; }
+.shop-plan.hidden { display: none; }
+.plan-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 8px 9px; background: rgba(255, 216, 77, .07); border-bottom: 1px solid var(--line); }
+.plan-head b { font-size: 12px; color: var(--accent); }
+.plan-tag { font-size: 10px; color: var(--text-2); background: rgba(255,255,255,.06); border-radius: 99px; padding: 2px 7px; }
+.plan-note { padding: 6px 9px; font-size: 10px; line-height: 1.5; color: var(--muted); border-bottom: 1px dashed var(--line); }
+.plan-body { padding: 2px 9px 9px; max-height: 62vh; overflow: auto; }
+.plan-body.hidden { display: none; }
+.plan-sec { padding: 8px 0 4px; border-bottom: 1px solid rgba(38, 45, 56, .7); }
+.plan-sec:last-child { border-bottom: 0; }
+.plan-sec h4 { margin: 0 0 6px; font-size: 11.5px; color: var(--text); letter-spacing: .01em; }
+.plan-row { display: flex; gap: 6px; font-size: 11px; line-height: 1.55; padding: 1.5px 0; color: var(--text-2); }
+.plan-row i { flex: 0 0 44px; font-style: normal; font-size: 10px; color: var(--muted); padding-top: 1px; }
+.plan-row span { flex: 1 1 auto; overflow-wrap: anywhere; }
+.plan-row.cap span { color: var(--accent); font-weight: 700; }
+.plan-pick { margin: 4px 0 3px; padding: 5px 7px; font-size: 11px; color: #1a1a0e; background: var(--accent); border-radius: 6px; font-weight: 700; }
+.plan-caps { display: flex; gap: 6px; flex-wrap: wrap; margin: 5px 0 2px; }
+.plan-cap { display: inline-block; padding: 5px 9px; font-size: 13px; font-weight: 800; line-height: 1.25; color: #ffe94a; background: #141414; border: 2px solid #000; border-radius: 8px; text-shadow: 0 1px 0 #000; text-align: center; }
+.plan-clip { margin: 5px 0 7px; padding: 6px 7px; background: rgba(255,255,255,.03); border-radius: 7px; }
+.plan-clip-head { display: flex; align-items: baseline; gap: 5px; flex-wrap: wrap; font-size: 11px; color: var(--text); }
+.plan-clip-head b { color: var(--accent); font-size: 10px; }
+.plan-clip-head em { margin-left: auto; font-style: normal; font-size: 10px; color: var(--muted); }
+.plan-searches { display: flex; flex-direction: column; gap: 3px; }
+.plan-search { display: grid; grid-template-columns: 92px 84px 1fr; gap: 5px; font-size: 10.5px; line-height: 1.45; color: var(--text-2); }
+.plan-search b { color: var(--text); font-size: 11px; }
+.plan-search span { color: var(--accent); }
+.plan-search em { font-style: normal; color: var(--muted); }
+.plan-beat { margin: 5px 0 7px; padding: 6px 7px; background: rgba(255,255,255,.03); border-left: 2px solid var(--accent); border-radius: 0 7px 7px 0; }
+.plan-beat-head { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; font-size: 11px; }
+.plan-beat-head b { color: var(--accent); font-variant-numeric: tabular-nums; }
+.plan-beat-head span { font-weight: 700; color: var(--text); }
+.plan-beat-head em { font-style: normal; font-size: 10px; color: var(--muted); margin-left: auto; }
+.plan-order { margin: 0; padding: 6px 7px; font-size: 10.5px; line-height: 1.6; color: var(--text-2); background: #0b0e12; border: 1px solid var(--line); border-radius: 7px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.plan-list, .plan-check { margin: 0; padding-left: 16px; font-size: 10.5px; line-height: 1.65; color: var(--text-2); }
+.plan-check { list-style: none; padding-left: 0; }
+.plan-check li { padding: 1px 0; }

@@ -405,7 +405,7 @@ function renderNarSegList(rep) {
       </div>
       ${tightHtml}
       <div class="ai-seg-text">
-        <textarea class="nar-seg-text" data-narsegtext="${sg.id}" rows="${Math.max(1, Math.min(4, String(sg.subtitle || '').split('\n').length))}" placeholder="자막 없음 — 여기에 쓰면 2번 자막과 같이 바뀝니다">${escapeHtml(sg.subtitle || '')}</textarea>
+        <textarea class="nar-seg-text" data-narsegtext="${sg.id}" data-narfield="${sg.narr ? 'narr' : 'subtitle'}" rows="${Math.max(1, Math.min(4, String(text || '').split('\n').length))}" placeholder="${sg.narr ? '나레이션 대본 — 비우면 자막을 그대로 읽습니다' : '자막 없음 — 여기에 쓰면 2번 자막과 같이 바뀝니다'}">${escapeHtml(text)}</textarea>
       </div>
       <div class="ai-seg-acts">
         <button class="btn tiny" data-segact="play" data-segid="${sg.id}" type="button" title="${vc ? '이 구간 음성 듣기' : '이 자막을 브라우저 음성으로 미리 읽어 보기(저장 안 됨)'}">🔊 듣기</button>
@@ -473,14 +473,16 @@ function renderNarVoiceList(rep) {
   }).join('');
 }
 
-/** 3번 탭에서 자막을 직접 고쳐도 2번 자막·나레이션 대본이 같이 바뀝니다. */
+/** 3번 탭에서 자막·나레이션 대본을 직접 고쳐도 2번 자막·나레이션 대본이 같이 바뀝니다. */
 function onSegTextInput(e) {
   const id = e.target.dataset.narsegtext;
   if (!id) return;
   const seg = state.project.segments.find((s) => s.id === id);
   if (!seg) return;
-  seg.subtitle = e.target.value;
-  const rows = Math.max(1, Math.min(4, String(seg.subtitle || '').split('\n').length));
+  const field = e.target.dataset.narfield === 'narr' ? 'narr' : 'subtitle';
+  seg[field] = e.target.value;
+  if (field === 'narr' && !String(seg.narr || '').trim()) delete seg.narr;   // 비우면 자막을 그대로 읽습니다
+  const rows = Math.max(1, Math.min(4, String(seg[field] || '').split('\n').length));
   if (e.target.rows !== rows) e.target.rows = rows;
   syncNarrationToSegments({ prune: false });
   mixDirty();

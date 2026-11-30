@@ -22,9 +22,12 @@ export const NARR_RATE_MIN = 0.5;
 export const NARR_RATE_MAX = 2;
 export const NARR_RATE_DEFAULT = 1;
 
-/** 이 구간이 읽어 줄 대본 — 자막 → 제목 → 배지 순 (한 곳에서만 정합니다) */
+/**
+ * 이 구간이 읽어 줄 대본 — 나레이션 대본(narr) → 자막 → 제목 → 배지 순.
+ *  · 쇼핑 숏폼 기획서는 자막을 10자로 짧게 두고 TTS 대사는 따로 읽습니다(비어 있으면 자막 그대로).
+ */
 export function segmentNarrationText(seg) {
-  return String((seg && (seg.subtitle || seg.title || seg.badge)) || '').trim();
+  return String((seg && (seg.narr || seg.subtitle || seg.title || seg.badge)) || '').trim();
 }
 
 /**

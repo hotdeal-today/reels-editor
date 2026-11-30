@@ -9,6 +9,7 @@ import { ensureSubtitleBeats, applyDesignSet } from '../ai.js';
 import { syncNarrationToSegments, buildNarration, narrationReport } from '../narration.js';
 import { generateProductCopy, SITE_BLOCKED_NOTICE } from '../productcopy.js';
 import { applyCaptions } from '../productreel.js';
+import { generateShoppingPlan, applyPlanToProject, planToText, buildOfflinePlan, SHOP_BEATS } from '../shopplan.js';
 import { loadAiSettings } from '../gemini.js';
 import { splitAtPlayhead } from '../splitter.js';
 import { moveClipOrder, moveClipTo } from '../ripple.js';
@@ -80,14 +81,17 @@ export function initClipsPanel(el) {
           <button class="btn primary grow" id="prodOneReel" type="button">⚡ 릴스 자동 만들기</button>
           <button class="btn grow" id="prodOneCarousel" type="button">🖼 캐러셀 만들기</button>
         </div>
+        <button class="btn block" id="shopPlanBtn" type="button" style="margin-top:6px">🧭 쇼핑 숏폼 기획서 (1~9번) 보기</button>
         <div class="sec-note" style="margin:6px 0 0">
-          <b>릴스 자동 만들기</b> — 컷 길이 · 제목 · 자막 · 기본 모션 · 효과음 · 나레이션(1:1 초)까지 한 번에 세팅하고 바로 재생합니다.
-          <b>4.5초가 넘는 긴 영상</b>은 장면이 바뀌는 곳에서 <b>약 3초 컷</b>으로 먼저 나누고, 나뉜 컷마다 자막·나레이션·효과음을 1:1로 넣습니다.
+          <b>릴스 자동 만들기</b> — 상품명만 있으면 <b>쇼핑 숏폼 기획서(1~9번)</b>와 <b>15초 4구간 타임라인</b>(0~3 / 3~7 / 7~11 / 11~15초)을 함께 만들고,
+          구간마다 자막(10자 이내) · TTS 대사 · 효과음 · 줌·플래시 전환을 그대로 앉혀 바로 재생합니다.
+          <b>4.5초가 넘는 긴 영상</b>은 장면이 바뀌는 곳에서 <b>약 3초 컷</b>으로 먼저 나눕니다.
           마음에 안 드는 곳만 <b>2번 제목·자막</b>, <b>3번 음성·효과</b>에서 고친 뒤 <b>4번 내보내기</b>로 가면 됩니다.
         </div>
         <div class="ai-status hidden" id="prodStatus"></div>
         <div class="prod-lines hidden" id="prodLines"></div>
         <div class="sec-note hidden" id="prodHint" style="margin-top:6px;font-size:10px;line-height:1.5;color:#8a93a3"></div>
+        <div class="shop-plan hidden" id="shopPlan"></div>
       </div>
     </div>
 
@@ -171,6 +175,9 @@ export function initClipsPanel(el) {
   $('#prodMake', pane).addEventListener('click', () => makeProductCaptions());
   $('#prodOneReel', pane).addEventListener('click', () => oneClickReel());
   $('#prodOneCarousel', pane).addEventListener('click', () => oneClickCarousel());
+  $('#shopPlanBtn', pane).addEventListener('click', () => makeShoppingPlan());
+  const planBox = $('#shopPlan', pane);
+  if (planBox) planBox.addEventListener('click', onPlanClick);
   $('#prodTgl', pane).addEventListener('click', () => {
     const card = $('#prodCard', pane);
     card.classList.toggle('hidden');
@@ -1283,6 +1290,7 @@ function syncProductForm() {
   }
   const ks = $('#prodKeyState', pane);
   if (ks) ks.textContent = loadAiSettings().apiKey ? 'Gemini 키 있음 · 영상 화면까지 보고 자막' : '키 없음 · 기본 후기 자막(영상 분석은 키 필요)';
+  renderPlanCard(p.shopPlan);
 }
 
 function saveProductForm() {
@@ -1318,6 +1326,255 @@ function productInfoEmpty(p) {
   return !prod.name && !prod.notes && !prod.url;
 }
 
+// ══ 쇼핑 숏폼 기획서 1~9번 (2026-12-01 지침) ═══════════
+const PLAN_SECTION_TITLES = [
+  '타깃 고객의 핵심 구매 고민 3가지',
+  '이번 영상의 핵심 후킹 및 추천 자막 2개',
+  '확보해야 할 핵심 영상 클립 4가지',
+  '샤오홍슈·더우인 중국어 검색어 8개',
+  '구매전환을 위한 15초 편집 타임라인',
+  '한눈에 보는 최종 편집 순서',
+  '타깃 맞춤 편집 팁 3가지',
+  '실제 다운로드 소스 체크리스트',
+  '광고 표현 및 비포애프터 주의사항',
+];
+
+const nl2br = (s) => escapeHtml(String(s == null ? '' : s)).replace(/\n/g, '<br>');
+
+function planRow(label, value, cls = '') {
+  if (!value) return '';
+  return `<div class="plan-row ${cls}"><i>${escapeHtml(label)}</i><span>${nl2br(value)}</span></div>`;
+}
+
+/** 기획서 카드 — 1~9번 섹션 + 복사·타임라인 적용 */
+function renderPlanCard(plan) {
+  const box = $('#shopPlan', pane);
+  if (!box) return;
+  if (!plan) { box.classList.add('hidden'); box.innerHTML = ''; return; }
+  const viaLabel = { gemini: 'Gemini 작성', offline: '기본 쇼핑 틀' }[plan.via] || '기본 쇼핑 틀';
+  const pains = plan.pains || [];
+  const chosen = Number(plan.chosen) || 0;
+  const sec = (n, body) => `<section class="plan-sec"><h4>${n}. ${escapeHtml(PLAN_SECTION_TITLES[n - 1])}</h4>${body}</section>`;
+
+  const hook = plan.hook || {};
+  const s1 = sec(1, `
+    ${pains.map((p, i) => `<div class="plan-row"><i>${['①', '②', '③'][i]}</i><span>${escapeHtml(p)}</span></div>`).join('')}
+    <div class="plan-pick">선정 ${['①', '②', '③'][chosen]} ${escapeHtml(pains[chosen] || '')}</div>
+    <div class="plan-row"><i>선정 이유</i><span>${nl2br(plan.reason || '')}</span></div>
+    <div class="plan-row"><i>타깃</i><span>${escapeHtml(plan.audience || '')}</span></div>`);
+
+  const s2 = sec(2, `
+    ${planRow('후킹 방향', hook.direction)}
+    ${planRow('영상 구도', hook.shot)}
+    <div class="plan-caps"><span class="plan-cap">${nl2br(hook.sub1)}</span><span class="plan-cap">${nl2br(hook.sub2)}</span></div>`);
+
+  const s3 = sec(3, (plan.clips || []).map((c, i) => `
+      <div class="plan-clip">
+        <div class="plan-clip-head"><b>클립 ${i + 1}</b> ${escapeHtml(c.tag || '')} <span>${escapeHtml(c.label || '')}</span><em>${escapeHtml(c.len || '')} · ${escapeHtml(c.at || '')}</em></div>
+        ${planRow('필요한 영상', c.need)}
+        ${planRow('찾을 장면', c.find)}
+        ${planRow('효과', c.effect)}
+      </div>`).join(''));
+
+  const s4 = sec(4, `<div class="plan-searches">${(plan.searches || []).map((s, i) => `
+      <div class="plan-search"><b>${i + 1}. ${escapeHtml(s.zh)}</b><span>${escapeHtml(s.ko || '')}</span><em>${escapeHtml(s.scene || '')}</em></div>`).join('')}</div>`);
+
+  const s5 = sec(5, `<div class="plan-beats">${(plan.timeline || []).map((t) => `
+      <div class="plan-beat">
+        <div class="plan-beat-head"><b>${escapeHtml(t.at || '')}</b><span>${escapeHtml(t.label || '')}</span><em>${escapeHtml(t.clip || '')}</em></div>
+        ${planRow('장면', t.scene)}
+        ${planRow('자막', t.sub, 'cap')}
+        ${planRow('TTS', `“${t.tts || ''}”`)}
+        ${planRow('효과음', t.sfx)}
+        ${planRow('효과', t.fx)}
+      </div>`).join('')}</div>`);
+
+  const s6 = sec(6, `<pre class="plan-order">${escapeHtml((plan.order || []).join('\n'))}</pre>`);
+  const s7 = sec(7, `<ol class="plan-list">${(plan.tips || []).map((t) => `<li>${escapeHtml(t)}</li>`).join('')}</ol>`);
+  const s8 = sec(8, `<ul class="plan-check">${(plan.checklist || []).map((t) => `<li>☐ ${escapeHtml(t)}</li>`).join('')}</ul>`);
+  const s9 = sec(9, `<ul class="plan-list">${(plan.cautions || []).map((t) => `<li>${escapeHtml(t)}</li>`).join('')}</ul>`);
+
+  box.classList.remove('hidden');
+  box.innerHTML = `
+    <div class="plan-head">
+      <b>🧭 쇼핑 숏폼 기획서</b>
+      <span class="plan-tag">${escapeHtml(plan.name || '')} · 15초</span>
+      <span class="grow"></span>
+      <button class="btn tiny" data-plan="copy" type="button">복사</button>
+      <button class="btn tiny primary" data-plan="apply" type="button">타임라인 적용</button>
+      <button class="btn tiny ghost" data-plan="toggle" type="button">접기</button>
+    </div>
+    <div class="plan-note">${escapeHtml(viaLabel)} · 4구간 0~3 / 3~7 / 7~11 / 11~15초 · 자막은 한 줄 10자 이내</div>
+    <div class="plan-body">${s1}${s2}${s3}${s4}${s5}${s6}${s7}${s8}${s9}</div>`;
+}
+
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch (e) {
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand('copy');
+      document.body.removeChild(ta);
+      return ok;
+    } catch (e2) { return false; }
+  }
+}
+
+function onPlanClick(e) {
+  const b = e.target.closest('[data-plan]');
+  if (!b) return;
+  const act = b.dataset.plan;
+  const plan = state.project && state.project.shopPlan;
+  if (act === 'toggle') {
+    const body = $('#shopPlan .plan-body', pane);
+    if (!body) return;
+    const hidden = body.classList.toggle('hidden');
+    b.textContent = hidden ? '펼치기' : '접기';
+    return;
+  }
+  if (!plan) { prodStatus('기획서가 없습니다. [기획서 보기]를 먼저 눌러 주세요.', 'err'); return; }
+  if (act === 'copy') {
+    copyText(planToText(plan)).then((ok) => {
+      emit('toast', { msg: ok ? '쇼핑 숏폼 기획서를 복사했습니다. 붙여 넣어 쓰세요.' : '복사하지 못했습니다. 기획서를 직접 선택해 복사해 주세요.', type: ok ? 'ok' : 'err' });
+    });
+    return;
+  }
+  if (act === 'apply') applyShopPlanNow(plan, { play: true, ad: !productInfoEmpty(state.project) });
+}
+
+/** 지금 프로젝트에 기획서 4구간을 적용합니다. */
+function applyShopPlanNow(plan, { play: playAfter = false, ad = true } = {}) {
+  const p = state.project;
+  if (!p || !p.clips.length) { prodStatus('사진·영상을 먼저 올려 주세요. 올린 컷을 4구간에 나눠 앉힙니다.', 'err'); return null; }
+  const sum = applyPlanToProject(plan, { ad });
+  if (!sum) { prodStatus('타임라인을 만들지 못했습니다.', 'err'); return null; }
+  emit('project', { panels: ['clips', 'text', 'audio'], select: false });
+  // 적용 뒤에는 기획서 본문을 접어 편집 컨트롤을 바로 볼 수 있게 합니다(헤더에서 다시 펼침).
+  const body = $('#shopPlan .plan-body', pane);
+  if (body) {
+    body.classList.add('hidden');
+    const tg = $('#shopPlan [data-plan="toggle"]', pane);
+    if (tg) tg.textContent = '펼치기';
+  }
+  prodStatus(
+    `기획서 4구간을 타임라인에 앉혔습니다 — 총 ${sum.seconds}초 · 컷 ${sum.clips}개 · 자막 ${sum.segments}개 · 효과음 ${sum.sfx}개.`
+    + (sum.slow ? ` 영상이 짧아 느리게(0.8배속 아래) 보이는 컷 ${sum.slow}개는 사진·컷을 더 올리면 자연스러워져요.` : ''),
+    'ok',
+  );
+  if (playAfter) { seek(0); setTimeout(() => { play().catch(() => {}); }, 240); }
+  return sum;
+}
+
+/** 기획서만 만들기 — 제품명 + (있으면) 메모·사이트로 1~9번 전체 */
+async function makeShoppingPlan() {
+  if (prodRunning) return null;
+  const btn = $('#shopPlanBtn', pane);
+  prodRunning = true;
+  if (btn) { btn.disabled = true; btn.textContent = '기획서 쓰는 중…'; }
+  try {
+    return await buildPlanCore();
+  } finally {
+    prodRunning = false;
+    if (btn) { btn.disabled = false; btn.textContent = '🧭 쇼핑 숏폼 기획서 (1~9번) 보기'; }
+  }
+}
+
+/** 기획서 생성 본체(버튼 잠금 없이) — 자동 릴스와 [기획서 보기]가 같이 씁니다. */
+async function buildPlanCore() {
+  const p = state.project;
+  if (!p) return null;
+  saveProductForm();
+  const prod = p.product || {};
+  if (!prod.name && !prod.notes && !prod.url) {
+    prodStatus('상품명을 먼저 적어 주세요. 상품명만 있으면 기획서 1~9번과 15초 타임라인을 만듭니다.', 'err');
+    return null;
+  }
+  prodStatus('쇼핑 숏폼 기획서(1~9번)를 만드는 중…', 'warn');
+  try {
+    let siteText = '';
+    if (prod.url) {
+      const m = await import('../productcopy.js');
+      const r = await m.fetchSiteText(prod.url, { timeout: 9000 });
+      if (r.ok) siteText = r.text;
+    }
+    const { plan, via, notice } = await generateShoppingPlan({
+      name: prod.name, notes: prod.notes, siteText,
+      onStatus: (m) => prodStatus(m, 'warn'),
+    });
+    p.shopPlan = plan;
+    persist();
+    renderPlanCard(plan);
+    prodStatus(
+      `${via === 'gemini' ? 'Gemini가 쓴' : '기본 틀로 만든'} 쇼핑 기획서 1~9번입니다 — 고민 3가지 · 클립 4가지 · 중국어 검색어 8개 · 15초 4구간 타임라인.${notice ? ` ${notice}` : ''}`,
+      via === 'gemini' ? 'ok' : 'warn',
+    );
+    return plan;
+  } catch (e) {
+    prodStatus(e.message || '기획서를 만들지 못했습니다.', 'err');
+    return null;
+  }
+}
+
+/**
+ * 상품명만으로 쇼핑 숏폼 릴스 한 번에 만들기 — 기획서 1~9번 → 15초 4구간 타임라인
+ *  (긴 영상 3초 컷 분할 → 기획서 → 클립·자막·TTS 대본·효과음·모션 → 나레이션 → 재생)
+ */
+async function oneClickShoppingReel() {
+  const p = state.project;
+  setProdBusy(true, '기획 중…');
+  let cutNote = '';
+  try {
+    // 1) 긴 영상은 약 3초 컷으로 (자막·나레이션은 4구간에 앉힙니다)
+    if (longClipCount() > 0) {
+      try {
+        const cr = await autoSplitLongClips({ onStatus: (m) => prodStatus(m, 'warn') });
+        if (cr.added > 0) {
+          cutNote = ` · 긴 영상 ${cr.split}개를 3초 컷으로 ${cr.added}칸 나눔`;
+          emit('project', { panels: ['clips', 'text'], select: false });
+        }
+      } catch (e) { console.warn('자동 컷 분할 실패', e); }
+    }
+    // 2) 쇼핑 숏폼 기획서 1~9번
+    const plan = await buildPlanCore();
+    if (!plan) return;
+    // 3) 15초 4구간 타임라인 — 클립·자막(10자)·TTS 대본·효과음·모션
+    setProdBusy(true, '타임라인 맞추는 중…');
+    const emptyInfo = productInfoEmpty(p);
+    const sum = applyShopPlanNow(plan, { play: false, ad: !emptyInfo });
+    if (!sum) return;
+    // 4) 나레이션 — 키가 있으면 TTS 대사 그대로 한 목소리로
+    let ttsNote = '';
+    if (loadAiSettings().apiKey) {
+      prodStatus('나레이션을 기획서 TTS 대사로 만드는 중…', 'warn');
+      try {
+        const r = await buildNarration({ mode: 'all', onProgress: (m) => prodStatus(m, 'warn') });
+        ttsNote = r && (r.ok || r.total) ? ` · 나레이션 ${r.ok || r.total}개` : ' · 나레이션 그대로';
+      } catch (e) { ttsNote = ` · 나레이션 실패(${e.message || e})`; }
+    } else {
+      ttsNote = ' · 나레이션은 5번 AI 세팅 키로 TTS 대사 그대로 만들 수 있어요';
+    }
+    emit('project', { panels: ['clips', 'text', 'audio'], select: false });
+    prodStatus(
+      `쇼핑 숏폼 세팅 완료 — 15초 4구간 · 컷 ${sum.clips}개${cutNote} · 자막 ${sum.segments}개${ttsNote}. 바로 재생해 보고 2·3번에서 고치세요.`,
+      'ok',
+    );
+    emit('toast', { msg: `쇼핑 숏폼 세팅 완료 — 15초 4구간 · 자막 ${sum.segments}개${ttsNote}`, type: 'ok' });
+    seek(0);
+    setTimeout(() => { play().catch(() => {}); }, 320);
+  } catch (e) {
+    prodStatus(e.message || '쇼핑 숏폼 자동 세팅에 실패했습니다.', 'err');
+  } finally {
+    setProdBusy(false);
+  }
+}
+
 /** 영상·사진 장면 분석용 재료 — 파일명·프로젝트 제목을 힌트로 넘깁니다. */
 function visualHints(p) {
   return {
@@ -1346,6 +1603,8 @@ async function oneClickReel() {
   const p = state.project;
   if (!p.clips.length) { prodStatus('사진·영상을 먼저 올려 주세요. 올린 컷 수만큼 자막을 만듭니다.', 'err'); return; }
   saveProductForm();
+  // 상품명(또는 메모·사이트)이 있으면 쇼핑 숏폼 기획서 1~9번 + 15초 4구간 타임라인으로 만듭니다.
+  if (!productInfoEmpty(p)) return oneClickShoppingReel();
   const target = Number(($('#fitCustom', pane) || {}).value) || 18;
   const emptyInfo = productInfoEmpty(p);
   setProdBusy(true, '자동 편집 중…');

@@ -598,7 +598,8 @@ export function renderSegments() {
         <div class="seg-field"><label>제목</label><input type="text" data-segfield="title" data-segid="${s.id}" value="${escapeHtml(s.title || '')}" placeholder="예: 동키호테 쇼핑리스트 2탄"></div>
         <div class="seg-field"><label>배지</label><input type="text" data-segfield="badge" data-segid="${s.id}" value="${escapeHtml(s.badge || '')}" placeholder="예: BEST · 1+1"></div>
         <div class="seg-field"><label>자막</label><textarea data-segfield="subtitle" data-segid="${s.id}" rows="${Math.max(1, Math.min(4, String(s.subtitle || '').split('\n').length))}" placeholder="예: 일본 현지인 친구 추천 (Enter로 두 줄)">${escapeHtml(s.subtitle || '')}</textarea></div>
-        <div class="seg-hint">이 구간(${s.start.toFixed(1)}~${s.end.toFixed(1)}초)에만 표시됩니다. 시작·끝을 0.1초 단위로 고치면 나레이션 시간도 똑같이 따라갑니다.</div>
+        <div class="seg-field"><label>나레이션 대본</label><input type="text" data-segfield="narr" data-segid="${s.id}" value="${escapeHtml(s.narr || '')}" placeholder="비우면 자막을 그대로 읽습니다"></div>
+        <div class="seg-hint">${s.narr ? 'TTS는 자막 대신 이 대본을 읽습니다. 자막을 고치면 대본은 지워지고 자막을 다시 읽습니다.' : `이 구간(${s.start.toFixed(1)}~${s.end.toFixed(1)}초)에만 표시됩니다. 시작·끝을 0.1초 단위로 고치면 나레이션 시간도 똑같이 따라갑니다.`}</div>
       </div>
     </div>`;
   }).join('');
@@ -677,6 +678,12 @@ function onSegInput(e) {
     return;
   }
   seg[field] = e.target.value;
+  // 자막을 고치면 그 구간의 나레이션 대본(narr)은 지우고 새 자막을 읽게 합니다(1:1 유지).
+  if (field === 'subtitle' && seg.narr) {
+    delete seg.narr;
+    const narrIn = segList.querySelector(`input[data-segfield="narr"][data-segid="${id}"]`);
+    if (narrIn) narrIn.value = '';
+  }
   // 여러 줄 자막은 입력한 만큼 칸이 늘어나게
   if (field === 'subtitle' && e.target.tagName === 'TEXTAREA') {
     const rows = Math.max(1, Math.min(4, String(e.target.value).split('\n').length));

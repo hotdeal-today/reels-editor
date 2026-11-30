@@ -16,6 +16,7 @@ import { buildMix } from './audio.js';
 import { autoSplitLongClips, planCuts, detectSceneTimes, longClipCount } from './autocut.js';
 import { cleanNarrationTrack, syncNarrationToSegments, narrationReport, buildNarration, adoptNarrationVoice, syncReport, tightSegments, fitNarrationToSegments } from './narration.js';
 import { splitAtPlayhead } from './splitter.js';
+import { generateShoppingPlan, buildOfflinePlan, applyPlanToProject, planToText, planSummaryOf, fitCaption } from './shopplan.js';
 import { moveClipTo } from './ripple.js';
 
 let activeTab = 'clips';
@@ -78,6 +79,11 @@ async function boot() {
     },
     split: splitAtPlayhead,
     moveClip: moveClipTo,
+    // 쇼핑 숏폼 기획서(1~9번) — 검증·자동화용
+    shop: {
+      plan: generateShoppingPlan, offline: buildOfflinePlan, apply: applyPlanToProject,
+      text: planToText, summary: planSummaryOf, caption: fitCaption,
+    },
   };
 
   refreshAll();
