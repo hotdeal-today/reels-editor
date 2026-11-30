@@ -354,7 +354,7 @@ export function buildOfflinePlan({ name = '', notes = '', siteText = '' } = {}) 
   const clipNeeds = cat.needs.map((n) => (product ? n.replace(/\{name\}/g, product) : n));
   const clips = SHOP_BEATS.map((b, i) => ({
     tag: clipTags[i],
-    label: b.label,
+    label: clipTags[i].replace(/[\[\]]/g, ''),
     need: clipNeeds[i],
     find: clipFinds[i],
     len: `${b.dur}초`,
