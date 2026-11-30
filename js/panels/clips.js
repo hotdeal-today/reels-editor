@@ -9,7 +9,7 @@ import { ensureSubtitleBeats, applyDesignSet } from '../ai.js';
 import { syncNarrationToSegments, buildNarration, narrationReport } from '../narration.js';
 import { generateProductCopy, SITE_BLOCKED_NOTICE } from '../productcopy.js';
 import { applyCaptions } from '../productreel.js';
-import { generateShoppingPlan, applyPlanToProject, planToText, buildOfflinePlan, SHOP_BEATS } from '../shopplan.js';
+import { generateShoppingPlan, applyPlanToProject, planToText, buildOfflinePlan, clipTitle, SHOP_BEATS } from '../shopplan.js';
 import { loadAiSettings } from '../gemini.js';
 import { splitAtPlayhead } from '../splitter.js';
 import { moveClipOrder, moveClipTo } from '../ripple.js';
@@ -1370,7 +1370,7 @@ function renderPlanCard(plan) {
 
   const s3 = sec(3, (plan.clips || []).map((c, i) => `
       <div class="plan-clip">
-        <div class="plan-clip-head"><b>클립 ${i + 1}</b> ${escapeHtml(c.tag || '')} <span>${escapeHtml(c.label || '')}</span><em>${escapeHtml(c.len || '')} · ${escapeHtml(c.at || '')}</em></div>
+        <div class="plan-clip-head"><b>클립 ${i + 1}</b> ${escapeHtml(clipTitle(c))}<em>${escapeHtml(c.len || '')} · ${escapeHtml(c.at || '')}</em></div>
         ${planRow('필요한 영상', c.need)}
         ${planRow('찾을 장면', c.find)}
         ${planRow('효과', c.effect)}

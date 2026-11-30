@@ -400,7 +400,7 @@ export function buildOfflinePlan({ name = '', notes = '', siteText = '' } = {}) 
     audience: cat.audience,
     pains,
     chosen: 0,
-    reason: `${cat.audience}은 기능 설명보다 '내가 써도 괜찮을까'를 먼저 확인합니다. "${pains[0]}"가 그 판단을 가장 빨리 만들어 주는 기준이라 이 고민으로 시작합니다.`,
+    reason: `${cat.audience}은 기능 설명보다 '내가 써도 괜찮을까'를 먼저 확인합니다. 그래서 첫 3초는 가장 먼저 떠오르는 이 고민으로 시작합니다 — ${pains[0]}.`,
     hook: hooks,
     clips,
     searches,
@@ -609,6 +609,15 @@ export async function generateShoppingPlan({ name = '', notes = '', siteText = '
 }
 
 // ── 기획서 → 글 (복사용 Plaintext) ────────────────────
+/** 클립 제목 — 태그([고민 후킹])와 라벨이 겹치면 한 번만 씁니다. */
+export function clipTitle(c) {
+  if (!c) return '';
+  const tag = clean(c.tag);
+  const inner = tag.replace(/[[\]]/g, '');
+  const label = clean(c.label);
+  if (!label || label === tag || label === inner) return tag || label;
+  return `${tag} ${label}`.trim();
+}
 export function planToText(plan) {
   if (!plan) return '';
   const L = [];
@@ -629,7 +638,7 @@ export function planToText(plan) {
   L.push('');
   L.push('3. 확보해야 할 핵심 영상 클립 4가지');
   (plan.clips || []).forEach((c, i) => {
-    L.push(`  클립 ${i + 1}. ${c.tag} ${c.label}`);
+    L.push(`  클립 ${i + 1}. ${clipTitle(c)}`);
     L.push(`    - 필요한 영상: ${c.need}`);
     L.push(`    - 찾아야 할 장면: ${c.find}`);
     L.push(`    - 추천 길이: ${c.len}`);
