@@ -1,6 +1,6 @@
 // panels/text.js — 탭2: 제목 · 배지 · 자막
 import { $, $$, clamp, emit, uid, escapeHtml, isFontFile } from '../util.js';
-import { state, TEXT_KEYS, TEXT_LABEL, defaultStyle, totalDuration, activeSegment, persist, mixDirty, posLinked, setPosLink, applyTextPos, applyPosAllSegments, AD_DEFAULT } from '../state.js';
+import { state, TEXT_KEYS, TEXT_LABEL, defaultStyle, totalDuration, clipDur, clipStart, activeSegment, persist, mixDirty, posLinked, setPosLink, applyTextPos, applyPosAllSegments, AD_DEFAULT } from '../state.js';
 import { syncNarrationToSegments, cleanNarrationTrack, voiceFor, voiceIsStale } from '../narration.js';
 import { setSegmentTimes, narrLinked, growSegmentToVoice } from '../linkage.js';
 import { fontOptionsHtml, allFonts, addCustomFont, ensureFont, fontInfo } from '../fonts.js';
@@ -49,6 +49,19 @@ export function initTextPanel(el) {
     <div class="sec">
       <div class="sec-head">🏷 우측 상단 고지 <span class="count">광고 표기</span></div>
       <div class="card" id="adCard"></div>
+    </div>
+
+    <div class="sec">
+      <div class="sec-head">⚡ 자막 한 번에 넣기 <span class="count" id="bulkCount"></span></div>
+      <div class="card">
+        <textarea id="bulkSubs" rows="5" spellcheck="false" placeholder="한 줄에 한 컷씩 자막을 통으로 붙여넣으세요.&#10;예) 공용탕 말고 방 안 온천&#10;예) 문 닫으면 우리만의 탕"></textarea>
+        <div class="row" style="margin-top:7px">
+          <button class="btn sm" id="bulkLoadBtn" type="button">현재 자막 불러오기</button>
+          <span class="grow"></span>
+          <button class="btn sm primary" id="bulkApplyBtn" type="button">한 번에 적용</button>
+        </div>
+        <div class="seg-hint" id="bulkHint">한 줄이 한 컷입니다(빈 줄은 건너뜁니다). 두 줄 자막은 <b>⏎</b>로 표시되니 그대로 두면 두 줄로 들어갑니다. 줄 수가 지금 구간 수보다 많으면 총 길이를 그 줄 수만큼 나눠 구간을 새로 만들고, 적으면 남는 구간의 자막을 비웁니다.</div>
+      </div>
     </div>
 
     <div class="sec">
@@ -132,6 +145,9 @@ export function initTextPanel(el) {
   styleCard.addEventListener('input', onStyleInput);
   styleCard.addEventListener('change', onStyleInput);
   styleCard.addEventListener('click', onStyleClick);
+
+  $('#bulkLoadBtn', pane).addEventListener('click', loadBulkSubs);
+  $('#bulkApplyBtn', pane).addEventListener('click', applyBulkSubs);
 
   $('#addSegBtn', pane).addEventListener('click', () => {
     const p = state.project;
@@ -555,8 +571,115 @@ function applyPreset(id) {
   afterEdit([]);
 }
 
+// ── 자막 한 번에 넣기 (여러 컷 자막을 한 번에 붙여넣기) ──────────────
+//  · 한 줄 = 한 구간(컷) 자막. 두 줄 자막은 ⏎ 로 표시해 한 줄 안에서 왕복합니다.
+const BULK_BR = '⏎';
+
+function bulkTextarea() { return pane ? $('#bulkSubs', pane) : null; }
+
+function syncBulkCount() {
+  const el = pane && $('#bulkCount', pane);
+  if (!el) return;
+  const n = ((state.project && state.project.segments) || []).length;
+  el.textContent = `${n}구간`;
+}
+
+/** 입력한 글을 줄 단위로 나눕니다(빈 줄 제외 · 앞뒤 공백 제거 · ⏎ 는 두 줄로). */
+function bulkLines() {
+  const ta = bulkTextarea();
+  if (!ta) return [];
+  return String(ta.value || '')
+    .split(/\r?\n/)
+    .map((l) => l.split(BULK_BR).map((p) => p.trim()).join('\n').trim())
+    .filter((l) => l.length > 0);
+}
+
+function loadBulkSubs() {
+  const p = state.project;
+  const ta = bulkTextarea();
+  if (!p || !ta) return;
+  const segs = (p.segments || []).slice().sort((a, b) => a.start - b.start);
+  ta.value = segs.map((s) => String(s.subtitle || '').trim().split('\n').join(` ${BULK_BR} `)).join('\n');
+  syncBulkCount();
+  emit('toast', { msg: `지금 구간 ${segs.length}개의 자막을 불러왔습니다. 고친 뒤 [한 번에 적용]을 누르세요.`, type: 'ok' });
+}
+
+const q10 = (n) => Math.round((Number(n) || 0) * 10) / 10;
+
+function applyBulkSubs() {
+  const p = state.project;
+  if (!p) return;
+  const lines = bulkLines();
+  if (!lines.length) { emit('toast', { msg: '넣을 자막을 한 줄에 하나씩 붙여넣으세요.', type: 'err' }); return; }
+
+  const segs = (p.segments || []).slice().sort((a, b) => a.start - b.start);
+  const clips = p.clips || [];
+  const n = lines.length;
+  let changed = 0;
+  let emptied = 0;
+  let rebuilt = false;
+  let droppedNarr = 0;
+
+  // 자막 한 칸 갈아끼우기 — 기존 단일 자막 수정처럼, 대본(narr)이 있던 구간은
+  // 새 자막을 읽도록 대본을 비웁니다(1:1 유지).
+  const putSub = (seg, text) => {
+    const before = String(seg.subtitle || '');
+    if (before === text) return;
+    seg.subtitle = text;
+    if (seg.narr) { delete seg.narr; droppedNarr++; }
+    if (text) changed++; else emptied++;
+  };
+
+  if (n === segs.length) {
+    // 1:1 — 입력한 순서대로 그 구간 자막만 바꿉니다(구간 시간은 그대로).
+    segs.forEach((s, i) => putSub(s, lines[i]));
+  } else if (n > segs.length) {
+    // 줄이 더 많으면 총 길이를 줄 수만큼 나눠 구간을 만듭니다.
+    //  · 줄 수 = 컷 수면 컷 경계에 그대로 맞추고, 아니면 총 길이 균등 분할.
+    const byCuts = clips.length > 0 && clips.length === n;
+    const span = totalDuration() > 0 ? totalDuration() : Math.max(4, ...segs.map((s) => Number(s.end) || 0));
+    const each = span / n;
+    let t0 = 0;
+    const next = lines.map((text, i) => {
+      const base = segs[i] || { id: uid('seg'), title: '', badge: '', pos: {} };
+      if (base.t) delete base.t;   // 구간 시간이 바뀌므로 제목·배지도 새 구간 시간을 따르게
+      const start = byCuts ? q10(clipStart(i)) : q10(t0);
+      const end = byCuts ? q10(clipStart(i) + clipDur(clips[i])) : (i === n - 1 ? q10(span) : q10(t0 + each));
+      base.start = Math.max(0, start);
+      base.end = Math.max(base.start + 0.2, end);
+      t0 += each;
+      putSub(base, text);
+      return base;
+    });
+    p.segments = next.sort((a, b) => a.start - b.start);
+    rebuilt = true;
+  } else {
+    // 줄이 더 적으면 순서대로 채우고 남는 구간의 자막은 비웁니다(구간·제목·나레이션은 그대로).
+    segs.forEach((s, i) => putSub(s, i < n ? lines[i] : ''));
+  }
+
+  if (!changed && !emptied && !rebuilt) {
+    emit('toast', { msg: '지금 자막과 똑같아서 바뀐 것이 없습니다.' });
+    return;
+  }
+
+  p.segments.sort((a, b) => a.start - b.start);
+  if (state.sel.segment && !p.segments.some((s) => s.id === state.sel.segment)) {
+    state.sel.segment = p.segments[0] ? p.segments[0].id : null;
+  }
+  // 자막 → 나레이션 1:1(대본·시작·길이) 동기화
+  syncNarrationToSegments({ prune: rebuilt });
+  afterEdit(['audio', 'text']);
+  requestRender();
+  emit('toast', {
+    msg: `${n}줄을 자막에 넣었습니다 — 바뀐 구간 ${changed}개${emptied ? ` · 비운 구간 ${emptied}개` : ''}${rebuilt ? ` · 구간 ${p.segments.length}개로 다시 나눔` : ''}${droppedNarr ? ` · 나레이션 대본 ${droppedNarr}개 교체` : ''}`,
+    type: 'ok',
+  });
+}
+
 export function renderSegments() {
   if (!segList) return;
+  syncBulkCount();
   const p = state.project;
   const dur = totalDuration();
   const segs = p.segments;
@@ -710,4 +833,5 @@ export function refreshTextPanel() {
   renderStyleCard();
   renderAdCard();
   renderSegments();
+  syncBulkCount();
 }
