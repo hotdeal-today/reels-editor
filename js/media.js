@@ -106,12 +106,12 @@ function probeDuration(v) {
   });
 }
 
-/** 9:16이 아닌 사진(카드·가로·정사각)은 처음부터 '담기'로 — 잘리지 않게. */
+/** 가로·정사각 사진(w >= h)만 '담기'로 — 세로 사진은 그대로 꽉 채웁니다. */
 export function autoFitFor(width, height) {
   const w = Number(width) || 0;
   const h = Number(height) || 0;
   if (!w || !h) return 'fill';
-  return Math.abs((w / h) - (9 / 16)) / (9 / 16) > 0.05 ? 'fit' : 'fill';
+  return w >= h ? 'fit' : 'fill';
 }
 
 export function makeClip(rec) {

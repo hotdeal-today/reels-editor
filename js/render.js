@@ -451,13 +451,10 @@ function drawClip(ctx, clip, local, alpha, tr = null, still = null) {
   const dur = clipDur(clip);
   const p = clamp(local / Math.max(0.01, dur), 0, 1);
 
-  // 담기(Fit) — 사진 전체가 보이게 맞춤. 9:16 종이에 가까우면 화면 전체를,
-  // 카드·가로·정사각처럼 비율이 다르면 제목·자막을 피한 띠 안에 넣고 남는 자리는
-  // 같은 사진을 흐리게 깔아 채웁니다(잘림 없음).
+  // 담기(Fit) — 가로·정사각 사진은 가로 폭을 꽉 채우고 위아래 남는 자리만 흐리게 채웁니다.
   const contain = clipIsContain(clip);
-  const sameAspect = sw > 0 && sh > 0 && Math.abs((sw / sh) - (DESIGN_W / DESIGN_H)) / (DESIGN_W / DESIGN_H) <= SAME_ASPECT;
-  const band = contain && !sameAspect ? (textSafeBand() || { top: 0, bottom: DESIGN_H }) : { top: 0, bottom: DESIGN_H };
-  const bandH = Math.max(1, band.bottom - band.top);
+  const band = { top: 0, bottom: DESIGN_H };
+  const bandH = DESIGN_H;
   const base = contain
     ? Math.min(DESIGN_W / sw, bandH / sh)
     : Math.max(DESIGN_W / sw, DESIGN_H / sh);
