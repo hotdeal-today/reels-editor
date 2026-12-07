@@ -16,7 +16,7 @@ import { loadAiSettings, saveAiSettings, listModels, pickModels, TTS_MODEL_CANDI
 import { clamp, round } from './util.js';
 import { planSummary, voiceContent, LAYOUT_GAP } from './voicelayout.js';
 import { fitSegmentsToVoices as fitSegmentsToVoicesRaw } from './ripple.js';
-import { chooseCutPoints, sliceBuffer, concatBuffers, encodeWav } from './voicesplit.js';
+import { chooseCutPoints, forceCutPoints, sliceBuffer, concatBuffers, encodeWav } from './voicesplit.js';
 
 export const NARR_RATE_MIN = 0.5;
 export const NARR_RATE_MAX = 2;
@@ -43,6 +43,46 @@ export function voiceIsStale(v) {
 export function voiceFor(segId) {
   if (!segId) return null;
   return voiceClips().find((v) => v.segId === segId) || null;
+}
+
+/**
+ * 새 자막을 넣을 때 옛 나레이션이 '다른 대본'으로 남지 않게 함께 비웁니다. (v19)
+ *  · 자동으로 만든 '나레이션 전체' 한 트랙(분할 실패)은 새 자막과 대본이 달라졌으므로 끕니다.
+ *  · 사라진 구간에 묶인 음성·자막과 대본이 달라진 TTS 음성은 지웁니다(옛 대본이 그대로 들리는 원인).
+ *  · 마이크 녹음·직접 올린 파일(kind !== 'tts')은 사용자의 목소리라 지우지 않고 '확인 필요(✎)'로 남깁니다.
+ * @returns {{track:number, voices:number}} 끈 나레이션 트랙 수 · 지운 음성 수
+ */
+export function clearNarrationForNewCaptions({ clearFullTrack = true } = {}) {
+  const p = state.project;
+  if (!p || !p.audio) return { track: 0, voices: 0 };
+  let track = 0;
+  let voices = 0;
+  const nar = p.audio.narration;
+  if (nar && clearFullTrack) {
+    const name = String(nar.name || '');
+    if (nar.auto || /^나레이션 전체/.test(name)) {
+      p.audio.narration = null;
+      track = 1;
+    }
+  }
+  const segs = p.segments || [];
+  const segOf = new Map(segs.map((s) => [s.id, s]));
+  for (const v of (p.audio.voice || []).slice()) {
+    if (!v || !v.id) continue;
+    const seg = v.segId ? segOf.get(v.segId) : null;
+    const auto = !v.kind || v.kind === 'tts';
+    const text = segmentNarrationText(seg);
+    const gone = !seg || !text;
+    const wrong = seg ? String(v.text == null ? '' : v.text) !== text && String(v.genText == null ? '' : v.genText) !== text : false;
+    if (auto && (gone || wrong)) {
+      removeVoiceClip(v.id, { forget: true });
+      voices++;
+    } else if (seg && v.text !== text) {
+      v.text = text;   // 직접 녹음한 목소리는 살리고 대본만 새 자막으로 맞춥니다(✎ 표시)
+    }
+  }
+  if (track || voices) { mixDirty(); persist(); }
+  return { track, voices };
 }
 
 /** 프로젝트의 나레이션 속도 (배속) */
@@ -421,8 +461,9 @@ export async function buildNarration({ mode = 'sync', segIds = null, voice = nul
     p.audio.narration.on = false;          // 자막별 음성과 절대 겹치지 않게
   }
 
-  // 4) 무음 지점에서 자막 수만큼 자릅니다.
-  const cuts = chooseCutPoints(full, targets.length);
+  // 4) 무음 지점에서 자막 수만큼 자릅니다. 무음이 모자라면 균등 시각 근처의 조용한 곳에서 자릅니다.
+  //    (한 트랙으로 뭉개지 않습니다 — 자막 N개 = 음성 N개가 항상 유지됨. v19)
+  const cuts = chooseCutPoints(full, targets.length) || forceCutPoints(full, targets.length);
   if (cuts) {
     const bounds = [0, ...cuts, full.duration];
     for (let i = 0; i < targets.length; i++) {
@@ -464,6 +505,7 @@ export async function buildNarration({ mode = 'sync', segIds = null, voice = nul
     volume: 100,
     duration: track.duration || full.duration,
     on: true,
+    auto: true,   // 자동 생성 트랙 — 자막을 갈아치우면 함께 비웁니다(v19)
   };
   mixDirty();
   persist();

@@ -32,6 +32,28 @@ export const SHOP_BEATS = [
   { id: 'cta', label: '마무리·구매 유도', dur: 4, at: '00:11~00:15', motion: 'zoomOut', transition: 'fade', sfx: 'dingdong' },
 ];
 
+const mmss = (sec) => `00:${String(Math.round(Number(sec) || 0)).padStart(2, '0')}`;
+
+/**
+ * 목표 총 길이(예: 20초)에 맞춘 4구간 리듬. (v19)
+ *  · 기획서의 기본 리듬(3/4/4/4 = 15초)을 목표 초수에 비례해 늘리고, 구간 시각(at)도 다시 씁니다.
+ *  · 15초로 고정하지 않으므로 '자동 컷 맞추기'에서 정한 20초가 다시 15초로 돌아가지 않습니다.
+ */
+export function beatsFor(target) {
+  const baseSum = SHOP_BEATS.reduce((a, b) => a + (Number(b.dur) || 0), 0) || 15;
+  const total = Math.max(2, Number(target) || baseSum);
+  if (Math.abs(total - baseSum) < 0.05) return SHOP_BEATS.map((b) => ({ ...b }));
+  const scale = total / baseSum;
+  let acc = 0;
+  return SHOP_BEATS.map((b, i) => {
+    const last = i === SHOP_BEATS.length - 1;
+    const dur = last ? Math.round((total - acc) * 10) / 10 : Math.round((Number(b.dur) || 0) * scale * 10) / 10;
+    const from = acc;
+    acc = Math.round((acc + dur) * 10) / 10;
+    return { ...b, dur, at: `${mmss(from)}~${mmss(acc)}`, from: mmss(from), to: mmss(acc) };
+  });
+}
+
 // ── 카테고리 사전 ───────────────────────────────────────
 //  · 상품명·메모에 이런 말이 있으면 그 카테고리 문장을 씁니다(없으면 기본 '생활용품').
 //  · 고민·후킹·사용 장면은 '제품 성능'이 아니라 '사는 사람의 판단 기준'이라 사실을 지어내지 않습니다.
@@ -319,7 +341,8 @@ export function fitCaption(text, per = 10, maxLines = 2) {
  *  · 메모·사이트 발췌가 있으면 그 문장을 특징 자리에 먼저 씁니다(사실 그대로).
  *  · 없는 성능·가격·수치는 지어내지 않습니다.
  */
-export function buildOfflinePlan({ name = '', notes = '', siteText = '' } = {}) {
+export function buildOfflinePlan({ name = '', notes = '', siteText = '', target = null } = {}) {
+  const beats = beatsFor(target);
   const product = clean(name);
   const cat = categoryOf(`${product} ${splitNotes(notes).join(' ')} ${String(siteText).slice(0, 400)}`);
   const facts = collectProductFacts({ name: product, notes, siteText });
@@ -352,7 +375,7 @@ export function buildOfflinePlan({ name = '', notes = '', siteText = '' } = {}) 
     '정돈된 결과물과 제품 단독 컷',
   ];
   const clipNeeds = cat.needs.map((n) => (product ? n.replace(/\{name\}/g, product) : n));
-  const clips = SHOP_BEATS.map((b, i) => ({
+  const clips = beats.map((b, i) => ({
     tag: clipTags[i],
     label: clipTags[i].replace(/[\[\]]/g, ''),
     need: clipNeeds[i],
@@ -365,13 +388,13 @@ export function buildOfflinePlan({ name = '', notes = '', siteText = '' } = {}) 
   const searches = pickSearches(cat.tags);
   const tipList = feature || numberLine ? TIPS.slice() : TIPS.slice();
 
-  const timeline = SHOP_BEATS.map((b, i) => {
+  const timeline = beats.map((b, i) => {
     const caption = i === 0 ? fitCaption(cat.hookSubs[0]) : i === 1 ? featureCaption : i === 2 ? useCaption : fitCaption('본문에서 확인하세요');
     const tts = i === 0 ? cat.hookTts : i === 1 ? featureTts : i === 2 ? cat.useTts : '자세한 후기는 본문에 있어요';
     const fx = ['줌인으로 시선 집중', '크로스 줌 전환 + 반짝 효과음', '1.0~1.2배속 실사용 + 플래시 전환', '디졸브 마무리 + CTA 자막'][i];
     return {
-      from: b.at.split('~')[0].replace('00:', '0'),
-      to: b.at.split('~')[1].replace('00:', '0'),
+      from: String(b.at.split('~')[0] || '').replace(/^00:0?/, ''),
+      to: String(b.at.split('~')[1] || '').replace(/^00:0?/, ''),
       at: b.at,
       label: b.label,
       clip: clipTags[i],
@@ -388,10 +411,10 @@ export function buildOfflinePlan({ name = '', notes = '', siteText = '' } = {}) 
   });
 
   const order = [
-    `① 0~3초 고민 후킹 — ${clipTags[0]} 장면으로 불편함을 먼저 보여줍니다`,
-    `② 3~7초 제품 특징 — ${clipTags[1]} 클로즈업으로 신뢰를 만듭니다`,
-    `③ 7~11초 실제 사용 — ${clipTags[2]} 1.0~1.2배속으로 손 동작을 보여줍니다`,
-    `④ 11~15초 마무리 — ${clipTags[3]} 정돈된 결과와 본문 CTA로 닫습니다`,
+    `① ${beats[0].at} 고민 후킹 — ${clipTags[0]} 장면으로 불편함을 먼저 보여줍니다`,
+    `② ${beats[1].at} 제품 특징 — ${clipTags[1]} 클로즈업으로 신뢰를 만듭니다`,
+    `③ ${beats[2].at} 실제 사용 — ${clipTags[2]} 1.0~1.2배속으로 손 동작을 보여줍니다`,
+    `④ ${beats[3].at} 마무리 — ${clipTags[3]} 정돈된 결과와 본문 CTA로 닫습니다`,
   ];
 
   return {
@@ -410,6 +433,7 @@ export function buildOfflinePlan({ name = '', notes = '', siteText = '' } = {}) 
     checklist: CHECKLIST.slice(),
     cautions: CAUTIONS.slice(),
     via: 'offline',
+    target: Math.round(beats.reduce((a, b) => a + b.dur, 0) * 10) / 10,
     factsUsed: facts.features.slice(0, 3),
   };
 }
@@ -429,9 +453,12 @@ function pickSearches(tags) {
 }
 
 // ── Gemini 기획서 ──────────────────────────────────────
-export function buildPlanPrompt({ name = '', notes = '', siteText = '', base } = {}) {
-  const beats = SHOP_BEATS.map((b) => `${b.at} ${b.label}`).join(' / ');
-  return `당신은 한국 쇼핑 숏폼(15초 세로 릴스) 기획자입니다. 아래 제품으로 예나님의 1~9번 쇼핑 숏폼 기획서를 만드세요.
+export function buildPlanPrompt({ name = '', notes = '', siteText = '', base, target = null } = {}) {
+  const beats4 = beatsFor(target || (base && base.target));
+  const totalSec = Math.round(beats4.reduce((a, b) => a + b.dur, 0) * 10) / 10;
+  const beats = beats4.map((b) => `${b.at} ${b.label}`).join(' / ');
+  const durs = beats4.map((b) => `${b.dur}초`).join('/');
+  return `당신은 한국 쇼핑 숏폼(${totalSec}초 세로 릴스) 기획자입니다. 아래 제품으로 예나님의 1~9번 쇼핑 숏폼 기획서를 만드세요.
 
 [제품명] ${name || '(없음)'}
 [제품 메모 — 사실로 인정]
@@ -445,7 +472,7 @@ ${JSON.stringify({ audience: base.audience, pains: base.pains, hook: base.hook, 
 1. 타깃은 따로 지정이 없으면 40~60대 여성(또는 이 제품의 핵심 구매층). 감정·생활 장면 중심으로 씁니다.
 2. 자막은 한 줄 10자 이내, 최대 2줄(\n). TTS 대사는 차분한 아나운서 톤의 해요체 존댓말, 18자 이내(3~4초 구간에 맞게). 반말·설명체·이모지·해시태그 금지.
 3. 메모·발췌에 없는 성능·수치·가격·순위는 절대 지어내지 않습니다. 화면에 보여 줄 장면만 구체적으로 씁니다.
-4. 15초 타임라인은 4구간 고정입니다: ${beats} (3초/4초/4초/4초).
+4. ${totalSec}초 타임라인은 4구간 고정입니다: ${beats} (${durs}).
 5. 중국어 검색어는 샤오홍슈·더우인에서 실제로 쓰는 말로 8개, 한국어 뜻과 탐색할 장면을 함께 적습니다.
 6. 출력은 JSON 하나만. 아래 키를 모두 채우세요.
 {"audience":"...","pains":["...","...","..."],"chosen":0,"reason":"...",
@@ -570,8 +597,8 @@ async function resolveTextModel(apiKey) {
  * 쇼핑 숏폼 기획서를 만듭니다(키가 없으면 기본 틀).
  * @returns {{plan:object, via:string, notice:string}}
  */
-export async function generateShoppingPlan({ name = '', notes = '', siteText = '', onStatus = () => {} } = {}) {
-  const base = buildOfflinePlan({ name, notes, siteText });
+export async function generateShoppingPlan({ name = '', notes = '', siteText = '', target = null, onStatus = () => {} } = {}) {
+  const base = buildOfflinePlan({ name, notes, siteText, target });
   const s = loadAiSettings();
   if (!s.apiKey) {
     return {
@@ -587,7 +614,7 @@ export async function generateShoppingPlan({ name = '', notes = '', siteText = '
     const raw = await askGeminiText({
       apiKey: s.apiKey,
       model,
-      prompt: buildPlanPrompt({ name, notes, siteText, base }),
+      prompt: buildPlanPrompt({ name, notes, siteText, base, target }),
       temperature: 0.7,
       maxOutputTokens: 2600,
     });
@@ -618,11 +645,18 @@ export function clipTitle(c) {
   if (!label || label === tag || label === inner) return tag || label;
   return `${tag} ${label}`.trim();
 }
+/** 기획서 타임라인의 실제 총 초수(15초 고정이 아님). */
+export function planSeconds(plan) {
+  const list = (plan && plan.timeline) || [];
+  const sum = list.reduce((a, t) => a + (Number(t.dur) || 0), 0);
+  return Math.round(sum || Number(plan && plan.target) || 15);
+}
+
 export function planToText(plan) {
   if (!plan) return '';
   const L = [];
   const pain = plan.pains || [];
-  L.push(`[쇼핑 숏폼 기획서] ${plan.name} · 15초 세로 릴스`);
+  L.push(`[쇼핑 숏폼 기획서] ${plan.name} · ${planSeconds(plan)}초 세로 릴스`);
   L.push(`타깃: ${plan.audience}`);
   L.push('');
   L.push('1. 타깃 고객의 핵심 구매 고민 3가지');
@@ -651,7 +685,7 @@ export function planToText(plan) {
     L.push(`  ${i + 1}. ${s.zh} (${s.ko}) → ${s.scene}`);
   });
   L.push('');
-  L.push('5. 구매전환을 위한 15초 편집 타임라인');
+  L.push(`5. 구매전환을 위한 ${planSeconds(plan)}초 편집 타임라인`);
   (plan.timeline || []).forEach((t) => {
     L.push(`  ${t.at} — ${t.label}`);
     L.push(`    - 사용 영상: ${t.clip}`);
@@ -856,12 +890,27 @@ export function applyShopStyle() {
  * 기획서 → 프로젝트(타임라인·자막·나레이션 대본·효과음·모션).
  * @returns {{seconds:number, clips:number, segments:number, sfx:number, beats:number}}
  */
-export function applyPlanToProject(plan, { ad = true } = {}) {
+export function applyPlanToProject(plan, { ad = true, target = null } = {}) {
   const p = state.project;
   if (!p || !plan) return null;
-  const beats = (plan.timeline && plan.timeline.length >= 4 ? plan.timeline : buildOfflinePlan({ name: plan.name }).timeline)
+  const want = Math.max(2, Number(target) || Number(p.fitTarget) || 0);
+  let beats = (plan.timeline && plan.timeline.length >= 4
+    ? plan.timeline
+    : buildOfflinePlan({ name: plan.name, target: want || null }).timeline)
     .slice(0, 4)
-    .map((t, i) => ({ ...SHOP_BEATS[i], ...t, dur: t.dur || SHOP_BEATS[i].dur }));
+    .map((t, i) => ({ ...SHOP_BEATS[i], ...t, dur: Number(t.dur) || SHOP_BEATS[i].dur }));
+  // 목표 총 길이(예: 20초)가 정해져 있으면 4구간을 그 초수에 맞춰 비율로 늘립니다 — 15초로 고정하지 않습니다. (v19)
+  const srcSum = beats.reduce((a, b) => a + b.dur, 0);
+  if (want && Math.abs(srcSum - want) > 0.05 && srcSum > 0) {
+    let acc = 0;
+    beats = beats.map((b, i) => {
+      const last = i === beats.length - 1;
+      const dur = last ? Math.round((want - acc) * 10) / 10 : Math.round(b.dur * (want / srcSum) * 10) / 10;
+      acc = Math.round((acc + dur) * 10) / 10;
+      return { ...b, dur };
+    });
+    p.fitTarget = Math.round(want * 10) / 10;
+  }
 
   const clips = retimeClipsToBeats(beats);
   if (!clips.length) return null;
@@ -904,7 +953,12 @@ export function applyPlanToProject(plan, { ad = true } = {}) {
   applyShopStyle();
   if (ad && p.ad) p.ad.on = true;
   p.shopPlan = plan;
-  syncNarrationToSegments({ prune: false });
+  // 구간이 통째로 새로 만들어졌으니, 옛 구간에 묶인 음성과 자동 전체 나레이션 트랙은 함께 정리합니다.
+  //  (자막은 새 기획서인데 나레이션만 옛 대본으로 남는 어긋남 방지)
+  if (p.audio && p.audio.narration && (p.audio.narration.auto || /^나레이션 전체/.test(String(p.audio.narration.name || '')))) {
+    p.audio.narration = null;
+  }
+  syncNarrationToSegments({ prune: true });
   mixDirty();
   persist();
   return {

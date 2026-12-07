@@ -95,6 +95,9 @@ export function defaultProject() {
     fxVersion: FX_VERSION,
     name: '새 릴스',
     clips: [],
+    // 목표 총 길이(초) — '자동 컷 맞추기'·'릴스 자동 만들기'·'자막만 생성하기'가 모두 이 값을 씁니다.
+    //  한 번 정한 값(예: 20초)은 다시 15초로 되돌아가지 않고 프로젝트에 남습니다. (v19)
+    fitTarget: 20,
     // v13 영상미 — 전체 색감 프리셋과 컷 전환 길이(초)
     grade: 'original',
     transitionDur: 0.3,
@@ -199,6 +202,26 @@ export function clipStart(i) {
 export function totalDuration() {
   const clips = state.project ? state.project.clips : [];
   return clips.reduce((a, c) => a + clipDur(c), 0);
+}
+
+/**
+ * 이 프로젝트의 목표 총 길이(초). 한 번 정한 값은 저장되어 어느 자동 기능이든
+ * 같은 값을 씁니다 — 예전처럼 자동 기능을 누를 때마다 15초로 되돌아가지 않습니다. (v19)
+ */
+export function fitTargetNow() {
+  const n = Number(state.project && state.project.fitTarget);
+  return Number.isFinite(n) && n >= 2 ? Math.min(180, n) : 20;
+}
+
+/** 목표 총 길이를 정하고 저장합니다. */
+export function setFitTarget(sec) {
+  const p = state.project;
+  if (!p) return 20;
+  const n = Number(sec);
+  if (!Number.isFinite(n) || n < 2) return fitTargetNow();
+  p.fitTarget = Math.round(Math.min(180, n) * 10) / 10;
+  persist();
+  return p.fitTarget;
 }
 export function locate(t) {
   const clips = state.project ? state.project.clips : [];
@@ -378,6 +401,7 @@ export async function loadProject() {
       },
       mosaic: { ...d.mosaic, ...(p.mosaic || {}) },
       ad: { ...d.ad, ...(p.ad || {}), bg: { ...d.ad.bg, ...((p.ad && p.ad.bg) || {}) } },
+      fitTarget: Number(p.fitTarget) > 0 ? Number(p.fitTarget) : d.fitTarget,
       product: { ...d.product, ...(p.product || {}) },
       similar: { ...d.similar, ...(p.similar || {}) },
       audio: { narration: null, bgm: null, sfx: [], customSfx: [], voice: [], origOn: false, ...(p.audio || {}) },

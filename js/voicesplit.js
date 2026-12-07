@@ -99,6 +99,40 @@ export function chooseCutPoints(buf, n, opts = {}) {
   return chosen.map((c) => r3(c.mid));
 }
 
+/**
+ * 무음이 모자라도 자막 수만큼 나눌 지점을 반드시 만듭니다. (v19)
+ *  · 예전에는 나눌 수 없으면 '전체 1트랙'으로 뭉개서, 자막은 새것인데 나레이션은
+ *    옛 대본 한 덩어리로 남는(자막·나레이션 어긋남) 원인이 됐습니다.
+ *  · 균등 시각 근처에서 가장 조용한 곳을 골라 자르고, 최소 조각 길이(0.2초)를 지킵니다.
+ */
+export function forceCutPoints(buf, n, opts = {}) {
+  const count = Math.max(1, Math.round(Number(n) || 0));
+  if (count <= 1) return [];
+  const sr = buf.sampleRate || 48000;
+  const total = buf.duration || (buf.length / sr);
+  const { minPart = 0.2 } = opts;
+  const gaps = findSilenceGaps(buf, { minGap: 0.03 }).map((g) => (g.start + g.end) / 2);
+  const step = total / count;
+  const out = [];
+  for (let i = 1; i < count; i++) {
+    const ideal = step * i;
+    let best = ideal;
+    let bestD = step * 0.5;
+    for (const mid of gaps) {
+      const d = Math.abs(mid - ideal);
+      if (d < bestD) { bestD = d; best = mid; }
+    }
+    out.push(best);
+  }
+  // 최소 조각 길이를 지키며 단조 증가하게 다듬습니다.
+  for (let i = 0; i < out.length; i++) {
+    const lo = (i === 0 ? 0 : out[i - 1]) + minPart;
+    const hi = total - minPart * (out.length - i);
+    out[i] = r3(Math.min(Math.max(out[i], lo), Math.max(lo, hi)));
+  }
+  return out;
+}
+
 /** 오디오 버퍼의 [t0, t1) 구간을 새 버퍼로 복사합니다. */
 export function sliceBuffer(buf, t0, t1) {
   const sr = buf.sampleRate || 48000;
