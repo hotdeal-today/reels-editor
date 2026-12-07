@@ -167,8 +167,8 @@ export function initTextPanel(el) {
   segList.addEventListener('click', onSegClick);
   segList.addEventListener('input', onSegInput);
   segList.addEventListener('keydown', (e) => {
-    // 자막 칸에서 Enter는 줄바꿈만 (폼 제출·구간 닫힘 없음)
-    if (e.key === 'Enter' && e.target.matches && e.target.matches('textarea[data-segfield="subtitle"]')) {
+    // 제목·자막 칸에서 Enter는 줄바꿈만 (폼 제출·구간 닫힘 없음)
+    if (e.key === 'Enter' && e.target.matches && e.target.matches('textarea[data-segfield="title"], textarea[data-segfield="subtitle"]')) {
       e.stopPropagation();
     }
   });
@@ -718,7 +718,7 @@ export function renderSegments() {
           <span class="grow"></span>
           ${tightBadge}
         </div>
-        <div class="seg-field"><label>제목</label><input type="text" data-segfield="title" data-segid="${s.id}" value="${escapeHtml(s.title || '')}" placeholder="예: 동키호테 쇼핑리스트 2탄"></div>
+        <div class="seg-field"><label>제목 <span style="color:#66707f;font-weight:400">(Enter로 여러 줄 · 썸네일 문구)</span></label><textarea data-segfield="title" data-segid="${s.id}" rows="${Math.max(1, Math.min(4, String(s.title || '').split('\n').length))}" placeholder="Enter로 두 줄·세 줄을 넣으면 큰 글씨로 나뉘어 그려집니다&#10;예) 아직도 차에 가방 / 그냥 두세요?">${escapeHtml(s.title || '')}</textarea></div>
         <div class="seg-field"><label>배지</label><input type="text" data-segfield="badge" data-segid="${s.id}" value="${escapeHtml(s.badge || '')}" placeholder="예: BEST · 1+1"></div>
         <div class="seg-field"><label>자막</label><textarea data-segfield="subtitle" data-segid="${s.id}" rows="${Math.max(1, Math.min(4, String(s.subtitle || '').split('\n').length))}" placeholder="예: 일본 현지인 친구 추천 (Enter로 두 줄)">${escapeHtml(s.subtitle || '')}</textarea></div>
         <div class="seg-field"><label>나레이션 대본</label><input type="text" data-segfield="narr" data-segid="${s.id}" value="${escapeHtml(s.narr || '')}" placeholder="비우면 자막을 그대로 읽습니다"></div>
@@ -807,8 +807,8 @@ function onSegInput(e) {
     const narrIn = segList.querySelector(`input[data-segfield="narr"][data-segid="${id}"]`);
     if (narrIn) narrIn.value = '';
   }
-  // 여러 줄 자막은 입력한 만큼 칸이 늘어나게
-  if (field === 'subtitle' && e.target.tagName === 'TEXTAREA') {
+  // 여러 줄 제목·자막은 입력한 만큼 칸이 늘어나게
+  if ((field === 'subtitle' || field === 'title') && e.target.tagName === 'TEXTAREA') {
     const rows = Math.max(1, Math.min(4, String(e.target.value).split('\n').length));
     if (e.target.rows !== rows) e.target.rows = rows;
   }

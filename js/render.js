@@ -11,6 +11,9 @@ export const DESIGN_H = 1920;
 const SAFE_GAP = 26;          // 글자와 사진 사이 여백 (1080×1920 기준 px)
 const MIN_BAND = 0.5;         // 띠가 화면 높이의 절반보다 작으면 글자를 피하지 않고 화면 전체에 맞춤
 const SAME_ASPECT = 0.04;     // 9:16과 이만큼(4%) 안쪽이면 원래 비율 그대로 꽉 채움
+// 글자가 화면 밖으로 넘치지 않게 — 좌우 여백(폭 맞춤 기준)과 위아래 최소 여백
+export const TEXT_MARGIN_X = 60;   // 1080 기준 좌우 여백 → 글자 폭 상한 960px
+const TEXT_EDGE_MIN = 16;     // 위아래 가장자리 최소 여백
 let lastRects = [];
 let guideOn = false;
 let mosaicDragging = false;
@@ -521,20 +524,36 @@ function drawTextBlock(ctx, st, text, x, y) {
   const lines = String(text).split('\n').filter((l, i, a) => !(a.length > 1 && l === '' && i === a.length - 1));
   if (!lines.length || !lines.some((l) => l.trim())) return null;
   const weight = st.weight || 800;
-  ctx.font = `${weight} ${st.size}px "${st.font}", "Noto Sans KR", "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif`;
+  const fontOf = (size) => `${weight} ${size}px "${st.font}", "Noto Sans KR", "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
 
-  const lineH = st.size * 1.16;
+  // ◆ 폭 맞춤(줄 단위) — Enter로 나눈 2~3줄 제목은 '가장 긴 줄' 하나만 기준으로 폭을 맞춥니다.
+  //   그래서 한 줄에 다 밀어 넣을 때처럼 글씨가 작아지지 않고, 줄마다 큼직하게 그려집니다.
+  //   (늘리지는 않습니다 — 설정한 글자 크기가 화면 폭 안에 들어오면 그대로 씁니다)
+  const maxLineW = DESIGN_W - TEXT_MARGIN_X * 2;
+  let size = Math.max(8, Number(st.size) || 72);
+  ctx.font = fontOf(size);
   let maxW = 0;
   for (const l of lines) maxW = Math.max(maxW, ctx.measureText(l).width);
+  if (maxW > maxLineW) {
+    size = Math.max(8, size * (maxLineW / maxW));
+    ctx.font = fontOf(size);
+    maxW = 0;
+    for (const l of lines) maxW = Math.max(maxW, ctx.measureText(l).width);
+  }
 
+  const lineH = size * 1.16;
   const bg = st.bg || {};
   const blockH = lineH * lines.length;
   const boxW = maxW + (bg.on ? (bg.padX || 0) * 2 : 0);
   const boxH = blockH + (bg.on ? (bg.padY || 0) * 2 : 0);
+  // 위아래로 화면 밖까지 넘치지 않게 — 3줄 제목도 상단 여백 안에서 잘리지 않습니다.
+  let cy = y;
+  if (cy - boxH / 2 < TEXT_EDGE_MIN) cy = TEXT_EDGE_MIN + boxH / 2;
+  if (cy + boxH / 2 > DESIGN_H - TEXT_EDGE_MIN) cy = DESIGN_H - TEXT_EDGE_MIN - boxH / 2;
   const left = x - boxW / 2;
-  const top = y - boxH / 2;
+  const top = cy - boxH / 2;
 
   if (bg.on) {
     ctx.save();

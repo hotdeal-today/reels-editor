@@ -890,6 +890,15 @@ export function applyShopStyle() {
  * 기획서 → 프로젝트(타임라인·자막·나레이션 대본·효과음·모션).
  * @returns {{seconds:number, clips:number, segments:number, sfx:number, beats:number}}
  */
+/** 상단 제목(썸네일) — 기획서의 2개 후킹 자막을 2줄로 올립니다(제품명 한 줄 금지). */
+function shopTitleOf(plan) {
+  const h = (plan && plan.hook) || {};
+  const a = clean(h.sub1 || '');
+  const b = clean(h.sub2 || '');
+  if (a && b && a !== b) return `${a}\n${b}`;
+  if (a) return a;
+  return clean(plan && plan.name).slice(0, 18);
+}
 export function applyPlanToProject(plan, { ad = true, target = null } = {}) {
   const p = state.project;
   if (!p || !plan) return null;
@@ -926,7 +935,7 @@ export function applyPlanToProject(plan, { ad = true, target = null } = {}) {
       id: uid('seg'),
       start,
       end,
-      title: i === 0 ? clean(plan.name).slice(0, 18) : '',
+      title: i === 0 ? shopTitleOf(plan) : '',
       badge: '',
       subtitle: caption,
       // 자막(10자)과 TTS 대사가 다르면 나레이션 대본을 따로 둡니다(비우면 자막을 그대로 읽음)

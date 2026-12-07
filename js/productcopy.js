@@ -133,7 +133,7 @@ ${[title ? `제목: ${title}` : '', clipNames.length ? `파일명: ${clipNames.f
 3. 장면이 애매하면 눈에 보이는 색·형태·움직임을 담백하게 묘사하세요(예: "손바닥만 한 크기예요"는 화면에 보일 때만).
 4. 말투는 20~30대 여성이 친구에게 말하듯 한 문장 구어체. **반말 절대 금지 — 모든 자막은 해요체 존댓말(~해요/~예요/~거든요/~드려요)로만 씁니다.** '~더라/~한다/~네/~임/~함' 같은 반말·평어 종결과 '~입니다' 설명체는 쓰지 마세요. AI 티 나는 요약·설명 금지.
 5. 한 자막은 18~24자, 길면 줄바꿈 문자로 최대 2줄. 이모지·해시태그·영어 금지.
-6. title 은 장면을 살린 후킹 한 줄(20자 이내), badge 는 짧은 강조(12자 이내, 없으면 빈 문자열).
+6. title 은 **썸네일 문구**입니다. 제품명·파일명을 그대로 쓰지 말고, 화면 장면에 맞는 **2줄 후킹**(공감·손실·반전·질문형)으로 만드세요. 각 줄 14자 이내, 두 줄을 줄바꿈 문자(\\n)로 구분합니다. 예) "아직도 차에 가방\\n그냥 두세요?" · "이거 하나 끼웠더니\\n차 안이 확 바뀌어요". badge 는 짧은 강조(12자 이내, 없으면 빈 문자열).
 7. 출력은 JSON 하나만:
 {"title":"...","badge":"...","lines":["자막1","자막2", ... ${n}개]}`;
 }
@@ -147,7 +147,7 @@ export async function generateVisualCopy({ name = '', cuts = 6, frames = null, c
   const n = Math.max(1, Math.round(Number(cuts) || 1));
   const s = loadAiSettings();
   const local = buildDefaultReviewLines({ name, cuts: n, clipNames, kinds });
-  const localTitle = name ? wrapLine(name, 20, 1) : rot(REVIEW_TITLES, n + String((clipNames || []).join('')).length);
+  const localTitle = buildHookTitle({ name, notes: '', siteText: siteNotice, cuts: n });
   const fallback = (hint) => ({
     lines: local,
     title: localTitle,
@@ -188,9 +188,10 @@ export async function generateVisualCopy({ name = '', cuts = 6, frames = null, c
       const plan = parseProductPlan(raw, n);
       if (plan.lines.filter(Boolean).length >= Math.min(n, 2)) {
         for (let i = 0; i < n; i++) if (!plan.lines[i]) plan.lines[i] = local[i] || local[local.length - 1] || '';
+        const aiTitle = tidyTitle(plan.title);
         return {
           lines: politeLines(plan.lines),
-          title: plan.title ? toHaeyo(plan.title) : localTitle,
+          title: toHaeyo(isBlandTitle(aiTitle, name) ? localTitle : aiTitle),
           badge: plan.badge || '',
           via: 'video',
           siteText: '',
@@ -238,6 +239,104 @@ export function wrapLine(text, max = 22, maxLines = 2) {
   if (lines.length < maxLines && cur) lines.push(cur);
   if (lines.length > maxLines) lines.length = maxLines;
   return lines.join('\n');
+}
+
+// ── 썸네일(상단 제목) 후킹 2줄 ──────────────────────────
+//  · 제목은 곧 썸네일 문구입니다. 제품명 한 줄을 그대로 올리지 않고,
+//    공감·손실·반전·질문형 2줄로 만들어 클릭을 부릅니다. (2026-12-07 예나님 지침)
+const HOOK_TITLE_BASE = [
+  '아직도 이걸\n모르세요?',
+  '사기 전에\n이건 꼭 보세요',
+  '이거 하나 바꿨더니\n일상이 달라졌어요',
+  '싸다고 샀다가\n후회하시면 어쩌죠',
+  '한 번 써 보면\n못 돌아가요',
+  '급할 때 낭패 보기 전에\n미리 보세요',
+  '이거 모르고\n돈 더 쓰셨어요?',
+  '다들 어디서\n샀는지 아세요?',
+  '후기 보고 사세요\n진짜로',
+  '딱 하나만\n바꿔 보세요',
+];
+let hookTitleSeq = 0;
+
+/** 낱말 단위로 max자 안쪽까지만 자릅니다(말꼬리 잘림 방지). */
+function wordClip(s, max) {
+  const words = clean(s).split(' ').filter(Boolean);
+  let out = '';
+  for (const w of words) {
+    const t = out ? `${out} ${w}` : w;
+    if (t.length > max && out) break;
+    out = t;
+  }
+  return (out || clean(s)).slice(0, max).trim();
+}
+
+/** 제품명에서 썸네일에 쓸 짧은 말(마지막 낱말) — '바툼 온풍기' → '온풍기' */
+export function hookTopic(name = '', facts = null) {
+  const n = clean(name);
+  if (n) {
+    const words = n.split(' ').filter(Boolean);
+    const last = words.length > 1 ? words[words.length - 1] : n;
+    return wordClip(last, 12);
+  }
+  const f = facts && (facts.features[0] || facts.pains[0]);
+  return f ? wordClip(f, 10) : '이 제품';
+}
+
+/** 메모의 고민 문장을 후킹 한 줄로 (길면 낱말 단위로 자름) */
+function hookPainPhrase(facts) {
+  const raw = facts && facts.pains[0];
+  if (!raw) return '';
+  return wordClip(String(raw).replace(/[.!?~…]+$/, ''), 13);
+}
+
+function hookSeed(text) {
+  let h = 7;
+  for (let i = 0; i < text.length; i++) h = (h * 31 + text.charCodeAt(i)) % 100000;
+  return h;
+}
+
+/**
+ * 제목(썸네일 문구)을 클릭 유도형 2줄로 만듭니다. Gemini 키가 없어도 늘 2줄이 나옵니다.
+ * @returns {string} 첫째 줄 + '\n' + 둘째 줄
+ */
+export function buildHookTitle({ name = '', notes = '', siteText = '', cuts = 6 } = {}) {
+  const noteList = Array.isArray(notes) ? notes : splitNotes(notes);
+  const facts = collectProductFacts({ name, notes: noteList, siteText });
+  const topic = hookTopic(name, facts);
+  const pain = hookPainPhrase(facts);
+  const pool = [];
+  if (pain) pool.push(`${pain}\n이제 그만하세요`, `${pain}\n아직도 참으세요?`);
+  pool.push(
+    ...HOOK_TITLE_BASE,
+    `${topic} 하나로\n고민 끝났어요`,
+    `${topic} 고민이면\n끝까지 보세요`,
+    `${topic}, 이거 모르면\n돈 더 써요`,
+  );
+  const seed = hookSeed(`${name}|${noteList.join('|')}|${String(siteText || '').slice(0, 200)}|${cuts}`) + (hookTitleSeq++);
+  return pool[seed % pool.length];
+}
+
+/** AI가 준 제목에서 줄바꿈을 살려 2~3줄로 정리합니다. (제품명 한 줄이면 후킹 문구로 바꿈) */
+export function tidyTitle(raw) {
+  const t = String(raw == null ? '' : raw).replace(/\\n/g, '\n');
+  return t
+    .split(/\r?\n/)
+    .map((l) => clean(l).replace(/^["'“”‘’]+|["'“”‘’]+$/g, '').trim())
+    .filter(Boolean)
+    .slice(0, 3)
+    .join('\n');
+}
+
+/** 제품명 그대로인 밋밋한 제목인지 */
+export function isBlandTitle(title, name = '') {
+  const lines = String(title || '').split('\n').map((l) => l.trim()).filter(Boolean);
+  if (!lines.length) return true;
+  if (lines.length >= 2) return false;
+  const t = lines[0].replace(/\s/g, '');
+  const n = clean(name).replace(/\s/g, '');
+  if (!t) return true;
+  if (n && (t === n || (t.includes(n) && t.length <= n.length + 2))) return true;
+  return t.length <= 6;
 }
 
 /** 메모 textarea → 한 줄씩 포인트 목록 */
@@ -399,7 +498,10 @@ ${String(siteText || '').slice(0, 2400) || '(없음)'}
 2. 말투는 20~30대 여성이 친구에게 말하듯 한 문장 구어체. **반말 절대 금지 — 모든 자막은 해요체 존댓말(~해요/~예요/~거든요/~드려요)로만 씁니다.** 메모가 반말로 적혀 있어도 그대로 베끼지 말고 해요체로 다듬으세요(예: “들고 다니기 좋더라” → “들고 다니기 좋아요”). '~입니다' 설명체, AI 티 나는 요약·설명 금지.
 3. 한 자막은 18~24자, 길면 줄바꿈(\\n)으로 최대 2줄. 이모지·해시태그·영어 금지.
 4. 메모·발췌에 없는 가격·수치·성능·순위를 절대 지어내지 마세요. 재료가 모자라면 담백한 연결 문장으로 채우세요.
-5. title 은 제품명을 살린 후킹 한 줄(20자 이내), badge 는 짧은 강조(12자 이내, 없으면 빈 문자열).
+5. title 은 **썸네일 문구**입니다. 제품명 한 줄을 그대로 쓰지 마세요. 클릭을 부르는 **2줄 후킹**(공감·손실·반전·질문형)으로 만드세요.
+   예) "아직도 차에 가방\\n그냥 두세요?" · "급브레이크 밟을 때\\n다 쏟아지셨죠?" · "이거 하나 끼웠더니\\n차 안이 확 바뀌어요"
+   각 줄 14자 이내, 두 줄을 줄바꿈 문자(\\n)로 구분합니다. 매번 같은 문구를 쓰지 말고 제품·메모에 맞게 새로 지으세요.
+   badge 는 짧은 강조(12자 이내, 없으면 빈 문자열).
 6. 출력은 JSON 하나만:
 {"title":"...","badge":"...","lines":["자막1","자막2", ... ${n}개]}`;
 }
@@ -424,7 +526,7 @@ export function parseProductPlan(raw, cuts = 6) {
   let title = '';
   let badge = '';
   if (obj && typeof obj === 'object') {
-    title = clean(obj.title || obj.제목 || '');
+    title = tidyTitle(obj.title || obj.제목 || '');   // 2줄 썸네일 문구 — 줄바꿈을 살립니다.
     badge = clean(obj.badge || obj.배지 || '');
     const arr = obj.lines || obj.captions || obj.subtitles || obj.자막 || [];
     lines = Array.isArray(arr) ? arr : String(arr || '').split(/\n+/);
@@ -505,7 +607,10 @@ export async function generateProductCopy({ name = '', url = '', notes = '', cut
             const local = buildLocalProductLines({ name, notes: noteList, siteText, cuts: n });
             for (let i = 0; i < n; i++) if (!plan.lines[i]) plan.lines[i] = local[i] || local[local.length - 1] || '';
           }
-          return { lines: politeLines(plan.lines), title: plan.title ? toHaeyo(plan.title) : '', badge: plan.badge, via: 'gemini', siteText, siteNotice, blocked };
+          // 제목은 썸네일 문구 — AI가 제품명 한 줄만 주고 밋밋하면 2줄 후킹으로 바꿉니다.
+          const aiTitle = tidyTitle(plan.title);
+          const title = isBlandTitle(aiTitle, name) ? buildHookTitle({ name, notes: noteList, siteText, cuts: n }) : aiTitle;
+          return { lines: politeLines(plan.lines), title, badge: plan.badge, via: 'gemini', siteText, siteNotice, blocked };
         }
       }
     } catch (e) {
@@ -519,7 +624,7 @@ export async function generateProductCopy({ name = '', url = '', notes = '', cut
   const kw = extractKeywords({ title: name, body: `${noteList.join(' ')} ${siteText.slice(0, 800)}`, n: 2 });
   return {
     lines,
-    title: name ? wrapLine(name, 20, 1) : '',
+    title: buildHookTitle({ name, notes: noteList, siteText, cuts: n }),
     badge: kw[0] ? kw[0] : '',
     via: siteText ? 'local+site' : 'local',
     siteText,
