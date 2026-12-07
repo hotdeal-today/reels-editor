@@ -321,17 +321,29 @@ function tagLine(tags) {
 }
 
 /** 키 없이 본문/영상 정보만으로 만드는 5채널 캡션 — mode 'reel'은 4번 내보내기(제품 릴스)용 */
-export function buildLocalCaptions({ title = '', body = '', hashtags = [], url = '', mode = 'blog', ad = false } = {}) {
+export function buildLocalCaptions({ title = '', keyTitle = '', body = '', hashtags = [], url = '', mode = 'blog', ad = false } = {}) {
   const reel = mode === 'reel';
   const ownTags = (hashtags && hashtags.length) ? hashtags : (String(body || '').match(/#[^\s#]{1,20}/g) || []);
-  const kw = extractKeywords({ title, body, hashtags: ownTags, n: 3 });
+  const kw = extractKeywords({ title: keyTitle || title, body, hashtags: ownTags, n: 3 });
   const fill = reel ? ['제품추천', '리뷰', '일상'] : ['여행추천', '숙소추천', '주말여행'];
   while (kw.length < 3) kw.push(fill.shift() || (reel ? '추천템' : '여행정보'));
   const cta = reel ? '자세한 사용 후기와 정보는 프로필 링크에서 확인할 수 있습니다.' : CLIP_CTA;
   const clipTags = [...CLIP_FIXED_TAGS, ...kw.slice(0, 3).map((k) => `#${k}`)];
   const info = pickInfoLines(body, 3);
   const head = hookFromTitle(title);
-  const infoLines = info.length ? info : [reel ? '영상에서 직접 보시는 게 제일 빠릅니다.' : '사진으로 먼저 분위기 보고 가세요.'];
+  // 릴스 모드 — 후킹 제목에 이미 들어간 말(상품명 등)을 첫 줄에 또 쓰지 않게 걷어냅니다.
+  const dedupeHead = (l) => {
+    let s = String(l || '').trim();
+    if (!reel || !head) return s;
+    const idx = s.indexOf(head);
+    if (idx < 0) return s;
+    const rest = (s.slice(0, idx) + s.slice(idx + head.length)).replace(/^[\s,·.!?~\-–]+|[\s,·.!?~\-–]+$/g, '').trim();
+    return rest.length >= 4 ? rest : '';
+  };
+  const picked = (info.length ? info : [reel ? '영상에서 직접 보시는 게 제일 빠릅니다.' : '사진으로 먼저 분위기 보고 가세요.'])
+    .map(dedupeHead)
+    .filter((l, i, arr) => l && arr.indexOf(l) === i);
+  const infoLines = picked.length ? picked : [reel ? '영상에서 직접 보시는 게 제일 빠릅니다.' : '사진으로 먼저 분위기 보고 가세요.'];
   const extraTags = reel
     ? [...kw.map((k) => `#${k}`), '#제품리뷰', '#추천템', '#일상', '#리뷰', ...(ad ? ['#광고'] : [])]
     : [...kw.map((k) => `#${k}`), '#여행스타그램', '#국내여행', '#호캉스', '#여행기록', '#주말나들이'];

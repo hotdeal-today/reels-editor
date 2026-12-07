@@ -943,23 +943,31 @@ function exportCaptionSource() {
   const p = (state && state.project) || {};
   const prod = p.product || {};
   const name = String(p.name || '').trim();
-  const lines = (p.segments || [])
-    .map((sg) => String((sg && (sg.subtitle || sg.title)) || '').replace(/\s+/g, ' ').trim())
-    .filter(Boolean);
+  const segs = p.segments || [];
+  const flat = (v) => String(v || '').replace(/\s+/g, ' ').trim();
+  const segTitles = segs.map((sg) => flat(sg && sg.title)).filter(Boolean);
+  const segSubs = segs.map((sg) => flat(sg && sg.subtitle)).filter(Boolean);
+  const lines = [];
+  for (const l of [...segSubs, ...segTitles]) if (l && !lines.includes(l)) lines.push(l);
   const adOn = !!(p.ad && p.ad.on);
-  const adText = String((p.ad && p.ad.text) || '광고').trim() || '광고';
-  const title = (name && name !== '새 릴스') ? name : (String(prod.name || '').trim() || lines[0] || '');
+  const adText = flat((p.ad && p.ad.text) || '광고') || '광고';
+  const projName = (name && name !== '새 릴스') ? name : '';
+  // 캡션 후킹 제목 — 화면에 뜨는 제목(타임라인 제목) > 프로젝트 이름 > 상품명 > 첫 자막
+  const title = segTitles[0] || projName || flat(prod.name) || segSubs[0] || '';
   const parts = [];
-  if (prod.name) parts.push(`상품명: ${prod.name}`);
-  if (prod.notes) parts.push(`상품 메모: ${String(prod.notes).trim()}`);
-  if (prod.url) parts.push(`사이트·블로그 링크: ${prod.url}`);
-  if (name && name !== '새 릴스') parts.push(`릴스 이름: ${name}`);
+  if (flat(prod.name)) parts.push(`상품명: ${flat(prod.name)}`);
+  if (flat(prod.notes)) parts.push(`상품 메모: ${flat(prod.notes)}`);
+  if (flat(prod.url)) parts.push(`사이트·블로그 링크: ${flat(prod.url)}`);
+  if (title) parts.push(`릴스 제목(화면): ${title}`);
+  if (projName && projName !== title) parts.push(`프로젝트 이름: ${projName}`);
   if (lines.length) parts.push(`타임라인 자막 ${lines.length}줄:\n${lines.join('\n')}`);
   parts.push(`광고 표기: ${adOn ? `있음 (${adText} — 제휴·광고 콘텐츠)` : '없음'}`);
-  const empty = !prod.name && !String(prod.notes || '').trim() && !prod.url && !lines.length;
-  // 키 없이 기본 캡션을 만들 때 쓰는 압축 없는 본문(라벨 없이) — 엉퉴한 해시태그를 막습니다.
-  const plain = [prod.name, String(prod.notes || '').trim(), ...lines].filter(Boolean).join('\n');
-  return { title, body: parts.join('\n'), plain, url: String(prod.url || ''), adOn, empty, lineCount: lines.length };
+  const empty = !flat(prod.name) && !flat(prod.notes) && !flat(prod.url) && !lines.length && !title;
+  // 키 없이 기본 캡션을 만들 때 쓰는 본문(라벨 없이) — 엉뚱한 해시태그를 막습니다.
+  const plain = [flat(prod.name), flat(prod.notes), ...lines].filter(Boolean).join('\n');
+  // 해시태그·키워드는 상품명을 우선해 뽑습니다(후킹 제목 문장이 태그로 바뀌지 않게).
+  const keyTitle = flat(prod.name) || projName || title;
+  return { title, keyTitle, body: parts.join('\n'), plain, url: flat(prod.url), adOn, empty, lineCount: lines.length };
 }
 
 /** 캡션 생성 본체 — 버튼이 부릅니다. (이 릴스 정보만 사용 · 결과도 4번 전용 저장소) */
@@ -971,7 +979,7 @@ async function buildCaptionsCore() {
   }
   const body = src.body;
   const title = src.title;
-  const keywords = extractKeywords({ title, body: src.plain, n: 3 });
+  const keywords = extractKeywords({ title: src.keyTitle, body: src.plain, n: 3 });
   const s = loadAiSettings();
   let caps = null;
   if (s.apiKey) {
@@ -994,8 +1002,8 @@ async function buildCaptionsCore() {
     }
   }
   if (!caps) {
-    const local = buildLocalCaptions({ title, body: src.plain, hashtags: [], url: src.url, mode: 'reel', ad: src.adOn });
-    caps = parseCaptions(JSON.stringify(local), { body: src.plain, title, keywords: local.keywords });
+    const local = buildLocalCaptions({ title, keyTitle: src.keyTitle, body: src.plain, hashtags: [], url: src.url, mode: 'reel', ad: src.adOn });
+    caps = parseCaptions(JSON.stringify(local), { body: src.plain, title: src.keyTitle, keywords: local.keywords });
   }
   const cur = loadExportCaptionState();
   saveExportCaptionState({ captions: { ...cur.captions, ...caps } });
