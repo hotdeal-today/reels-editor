@@ -520,7 +520,7 @@ function drawClip(ctx, clip, local, alpha, tr = null, still = null) {
   ctx.restore();  // 전환
 }
 
-function drawTextBlock(ctx, st, text, x, y) {
+function drawTextBlock(ctx, st, text, x, y, opts0 = {}) {
   const lines = String(text).split('\n').filter((l, i, a) => !(a.length > 1 && l === '' && i === a.length - 1));
   if (!lines.length || !lines.some((l) => l.trim())) return null;
   const weight = st.weight || 800;
@@ -549,7 +549,9 @@ function drawTextBlock(ctx, st, text, x, y) {
   const boxW = maxW + (bg.on ? (bg.padX || 0) * 2 : 0);
   const boxH = blockH + (bg.on ? (bg.padY || 0) * 2 : 0);
   // 위아래로 화면 밖까지 넘치지 않게 — 3줄 제목도 상단 여백 안에서 잘리지 않습니다.
+  //  · bottomLimit: 바로 아래 배지와 겹치지 않게 제목의 아랫변을 미리 비워 둡니다.
   let cy = y;
+  if (opts0.bottomLimit != null && cy + boxH / 2 > opts0.bottomLimit) cy = opts0.bottomLimit - boxH / 2;
   if (cy - boxH / 2 < TEXT_EDGE_MIN) cy = TEXT_EDGE_MIN + boxH / 2;
   if (cy + boxH / 2 > DESIGN_H - TEXT_EDGE_MIN) cy = DESIGN_H - TEXT_EDGE_MIN - boxH / 2;
   const left = x - boxW / 2;
@@ -615,13 +617,26 @@ function drawTexts(ctx, t, opts = {}) {
       const a = alpha * anim.alpha;
       if (a <= 0.002) continue;
       let rect = null;
+      // 제목이 2~3줄일 때 바로 아래 배지와 겹치지 않도록 배지 윗변을 비워 둡니다.
+      let bottomLimit = null;
+      if (key === 'title') {
+        const bText = String(seg.badge || '').trim();
+        const bst = p.texts.badge;
+        const bpos = (seg.pos && seg.pos.badge) || { x: bst.x, y: bst.y };
+        // 제목이 배지 위에 있을 때만(기본 배치) 배지 윗변을 비웁니다.
+        if (bText && pos.y <= bpos.y) {
+          const bLines = bText.split('\n').filter((l) => l.trim()).length || 1;
+          const bH = (bst.size || 40) * 1.16 * bLines + (bst.bg && bst.bg.on ? (bst.bg.padY || 0) * 2 : 0);
+          bottomLimit = bpos.y - bH / 2 - 8;
+        }
+      }
       ctx.save();
       ctx.globalAlpha = a;
       if (anim.s !== 1 || anim.dy) {
         ctx.translate(pos.x, pos.y + anim.dy);
         ctx.scale(anim.s, anim.s);
         ctx.translate(-pos.x, -pos.y);
-        rect = drawTextBlock(ctx, st, text, pos.x, pos.y);
+        rect = drawTextBlock(ctx, st, text, pos.x, pos.y, { bottomLimit });
         if (rect) {
           rect = {
             x: pos.x + (rect.x - pos.x) * anim.s,
@@ -631,7 +646,7 @@ function drawTexts(ctx, t, opts = {}) {
           };
         }
       } else {
-        rect = drawTextBlock(ctx, st, text, pos.x, pos.y);
+        rect = drawTextBlock(ctx, st, text, pos.x, pos.y, { bottomLimit });
       }
       ctx.restore();
       if (rect && track) lastRects.push({ ...rect, key, segId: seg.id });
