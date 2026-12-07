@@ -6,7 +6,7 @@ import { seek, requestRender, play } from '../player.js';
 import { forgetAsset, isAssetUsed } from '../assets.js';
 import { setMosaicGuide, getMosaicGuide } from '../render.js';
 import { applyDesignSet } from '../ai.js';
-import { syncNarrationToSegments, buildNarration, narrationReport } from '../narration.js';
+import { syncNarrationToSegments, buildNarration, narrationReport, tightSegments } from '../narration.js';
 import { generateProductCopy, SITE_BLOCKED_NOTICE } from '../productcopy.js';
 import { applyCaptions, relayoutSegmentsToCuts } from '../productreel.js';
 import { generateShoppingPlan, applyPlanToProject, planToText, buildOfflinePlan, clipTitle, SHOP_BEATS, planSeconds } from '../shopplan.js';
@@ -809,6 +809,13 @@ export function autoFitCuts(targetSec, { silent = false } = {}) {
   syncFitTargetUI();
   const total = totalNow();
   if (!silent) emit('toast', { msg: `총 ${total.toFixed(1)}초로 맞췄습니다 (클립 ${clips.length}개 · 목표 ${target}초)`, type: 'ok' });
+  // 나레이션 음성이 새 자막 칸보다 길면 끝이 잘릴 수 있어 안내합니다(자막·음성 시각은 이미 1:1).
+  try {
+    const tight = tightSegments().length;
+    if (!silent && tight) {
+      emit('toast', { msg: `나레이션 ${tight}개가 자막 칸보다 길어 끝이 잘릴 수 있습니다 — 3번에서 배속을 올리거나 [음성에 맞추기]를 눌러 주세요.`, type: 'warn' });
+    }
+  } catch (e) { /* 음성 계산 실패는 무시 */ }
   return { total: Math.round(total * 10) / 10, target, clips: clips.length };
 }
 
