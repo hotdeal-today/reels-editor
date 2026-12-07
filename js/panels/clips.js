@@ -718,7 +718,7 @@ function videoCap(clip) {
  * · 사진: 고르게 나눔 (너무 짧거나 길지 않게 0.6~15초)
  * · 짧은 영상이 배분보다 짧으면 자기 최대치만 쓰고, 남는 시간은 다른 클립에 재분배
  */
-export function autoFitCuts(targetSec) {
+export function autoFitCuts(targetSec, { silent = false } = {}) {
   const p = state.project;
   const clips = p.clips || [];
   if (!clips.length) throw new Error('먼저 사진이나 영상을 추가하세요.');
@@ -808,7 +808,7 @@ export function autoFitCuts(targetSec) {
   renderList(); renderDetail(); renderMosaic();
   syncFitTargetUI();
   const total = totalNow();
-  emit('toast', { msg: `총 ${total.toFixed(1)}초로 맞췄습니다 (클립 ${clips.length}개 · 목표 ${target}초)`, type: 'ok' });
+  if (!silent) emit('toast', { msg: `총 ${total.toFixed(1)}초로 맞췄습니다 (클립 ${clips.length}개 · 목표 ${target}초)`, type: 'ok' });
   return { total: Math.round(total * 10) / 10, target, clips: clips.length };
 }
 
@@ -1765,7 +1765,7 @@ async function runCaptionPipeline({ fit = false, extras = false, withTts = true 
 
   // 1) 목표 총 길이 — 저장된 목표(예: 20초)를 그대로 씁니다. 15초로 되돌리지 않습니다.
   if (fit) {
-    try { autoFitCuts(target); } catch (e) { console.warn(e); }
+    try { autoFitCuts(target, { silent: true }); } catch (e) { console.warn(e); }
   }
 
   // 2) 긴 영상은 약 3초 컷으로 — 총 길이는 그대로, 자막·나레이션이 컷 수에 1:1로 들어갑니다.
