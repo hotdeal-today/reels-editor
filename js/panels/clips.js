@@ -11,6 +11,7 @@ import { generateProductCopy, SITE_BLOCKED_NOTICE } from '../productcopy.js';
 import { applyCaptions } from '../productreel.js';
 import { generateShoppingPlan, applyPlanToProject, planToText, buildOfflinePlan, clipTitle, SHOP_BEATS } from '../shopplan.js';
 import { loadAiSettings } from '../gemini.js';
+import { toChineseKeyword, similarLinks } from '../similar.js';
 import { splitAtPlayhead } from '../splitter.js';
 import { moveClipOrder, moveClipTo } from '../ripple.js';
 import { autoSplitLongClips, longClipCount, AUTO_CUT } from '../autocut.js';
@@ -48,6 +49,34 @@ export function initClipsPanel(el) {
     </div>
     <input id="clipPicker" type="file" accept="image/*,video/*" multiple hidden>
     <input id="clipReplacePicker" type="file" accept="image/*,video/*" hidden>
+
+    <div class="sec" style="margin-top:14px">
+      <div class="sec-head">🔎 비슷한 영상 찾기 <span class="count">상품명 → 중국어 → 4개 플랫폼</span></div>
+      <div class="card sim-card">
+        <div class="row" style="margin:0 0 6px">
+          <label>상품명</label>
+          <input id="simKo" class="grow" type="text" placeholder="예: 회전식 사과 깎기" autocomplete="off">
+          <button class="btn sm primary" id="simGo" type="button">중국어로</button>
+        </div>
+        <div class="row" style="margin:0 0 6px">
+          <label>중국어</label>
+          <input id="simZh" class="grow" type="text" placeholder="변환하면 여기에 나옵니다 (직접 고쳐도 됩니다)" spellcheck="false" autocomplete="off">
+          <button class="btn sm ghost" id="simCopy" type="button">복사</button>
+        </div>
+        <div class="sim-links">
+          <a class="sim-link" data-sim="xhs" target="_blank" rel="noopener" href="#">📕 샤오홍수</a>
+          <a class="sim-link" data-sim="douyin" target="_blank" rel="noopener" href="#">🎵 도우인</a>
+          <a class="sim-link" data-sim="yt" target="_blank" rel="noopener" href="#">▶ 유튜브</a>
+          <a class="sim-link" data-sim="ig" target="_blank" rel="noopener" href="#">📸 인스타</a>
+        </div>
+        <div class="sec-note" style="margin:7px 0 0">
+          상품명을 넣고 <b>중국어로</b>를 누르면 숏폼 검색용 중국어로 바꿉니다.
+          <b>샤오홍수·도우인</b>은 그 중국어로, <b>유튜브·인스타</b>는 한국어 상품명으로 바로 검색합니다.
+          버튼을 누르면 <b>검색어가 복사되고 새 창</b>이 열리니, 마음에 드는 영상을 찾아 내려받아 <b>1번 컷</b>으로 올리세요.
+        </div>
+        <div class="ai-status hidden" id="simStatus"></div>
+      </div>
+    </div>
 
     <div class="sec" style="margin-top:14px">
       <div class="sec-head">🧾 제품 정보로 자막 만들기 <span class="count">고민 → 해결 → 디테일 → CTA</span><span class="grow"></span>
@@ -154,6 +183,7 @@ export function initClipsPanel(el) {
   $('#dropZone', pane).addEventListener('click', () => picker.click());
   $('#clipAddBtn', pane).addEventListener('click', () => picker.click());
   $('#clipSplitBtn', pane).addEventListener('click', () => runClipSplit());
+  bindSimilarPanel();
   picker.addEventListener('change', async () => {
     const files = Array.from(picker.files || []);
     picker.value = '';
@@ -1282,6 +1312,126 @@ function prodStatus(msg, type = '') {
   box.textContent = msg;
 }
 
+// ── 비슷한 영상 찾기 (상품명 → 중국어 → 4개 플랫폼) ─────────
+function simFields() {
+  return {
+    ko: $('#simKo', pane),
+    zh: $('#simZh', pane),
+    go: $('#simGo', pane),
+    copy: $('#simCopy', pane),
+  };
+}
+
+/** 상품명·중국어를 프로젝트에 저장합니다(앱을 닫아도 남음). */
+function syncSimilarToProject() {
+  const p = state.project;
+  const f = simFields();
+  if (!p || !f.ko) return;
+  p.similar = { ko: (f.ko.value || '').trim(), zh: (f.zh ? f.zh.value || '' : '').trim() };
+  persist();
+}
+
+/** 4개 버튼의 주소를 지금 검색어로 맞춥니다. 검색어가 없으면 눌리지 않게 둡니다. */
+function updateSimLinks() {
+  const f = simFields();
+  if (!f.ko) return;
+  const links = similarLinks(f.ko.value, f.zh ? f.zh.value : '');
+  for (const l of links) {
+    const a = $(`.sim-link[data-sim="${l.id}"]`, pane);
+    if (!a) continue;
+    const ready = !!l.query;
+    a.href = ready ? l.url : '#';
+    a.target = '_blank';
+    a.rel = 'noopener';
+    a.classList.toggle('off', !ready);
+    a.setAttribute('aria-disabled', ready ? 'false' : 'true');
+    a.title = ready ? l.url : '검색어를 먼저 입력하세요';
+  }
+}
+
+function syncSimilarForm() {
+  const p = state.project;
+  if (!p || !pane) return;
+  const s = p.similar || {};
+  const f = simFields();
+  if (!f.ko) return;
+  // 저장된 값이 없으면 '제품 정보 → 제품명'을 그대로 가져와 바로 변환할 수 있게 합니다.
+  if (document.activeElement !== f.ko) f.ko.value = s.ko || (p.product && p.product.name) || '';
+  if (f.zh && document.activeElement !== f.zh) f.zh.value = s.zh || '';
+  updateSimLinks();
+}
+
+async function runSimilarConvert() {
+  const f = simFields();
+  if (!f.ko) return;
+  const ko = (f.ko.value || '').trim();
+  const status = $('#simStatus', pane);
+  if (!ko) {
+    emit('toast', { msg: '상품명을 먼저 입력해 주세요.', type: 'err' });
+    f.ko.focus();
+    return;
+  }
+  const btn = f.go;
+  const label = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = '변환 중…';
+  if (status) { status.classList.remove('hidden'); status.textContent = '중국어로 바꾸는 중…'; }
+  try {
+    const { zh, via } = await toChineseKeyword(ko);
+    if (f.zh) f.zh.value = zh;
+    syncSimilarToProject();
+    updateSimLinks();
+    if (status) status.textContent = `'${ko}' → ${zh}${via === 'gemini' ? ' (Gemini)' : ' (무료 번역)'}`;
+    emit('toast', { msg: `중국어 검색어: ${zh}`, type: 'ok' });
+  } catch (e) {
+    if (status) status.textContent = '중국어로 바꾸지 못했습니다: ' + (e.message || e);
+    emit('toast', { msg: '중국어 변환 실패: ' + (e.message || e), type: 'err' });
+  } finally {
+    btn.disabled = false;
+    btn.textContent = label;
+  }
+}
+
+function bindSimilarPanel() {
+  const f = simFields();
+  if (!f.ko) return;
+  f.go.addEventListener('click', () => runSimilarConvert());
+  f.ko.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); runSimilarConvert(); }
+  });
+  const onEdit = () => { syncSimilarToProject(); updateSimLinks(); };
+  f.ko.addEventListener('input', onEdit);
+  if (f.zh) f.zh.addEventListener('input', onEdit);
+  if (f.copy) {
+    f.copy.addEventListener('click', async () => {
+      const ok = await copyText(f.zh.value.trim());
+      emit('toast', ok
+        ? { msg: '중국어 검색어를 복사했습니다.', type: 'ok' }
+        : { msg: '복사하지 못했습니다. 입력란에서 직접 복사해 주세요.', type: 'err' });
+    });
+  }
+  const box = $('.sim-links', pane);
+  if (box) {
+    box.addEventListener('click', async (e) => {
+      const a = e.target.closest('[data-sim]');
+      if (!a) return;
+      updateSimLinks();   // 주소를 최신 검색어로 맞춘 뒤 기본 이동
+      const link = similarLinks(f.ko.value, f.zh ? f.zh.value : '').find((l) => l.id === a.dataset.sim);
+      if (!link || !link.query) {
+        e.preventDefault();
+        emit('toast', { type: 'err', msg: ['xhs', 'douyin'].includes(a.dataset.sim)
+          ? '먼저 [중국어로]를 누르거나 중국어를 직접 입력해 주세요.'
+          : '상품명을 먼저 입력해 주세요.' });
+        return;
+      }
+      const ok = await copyText(link.query);
+      emit('toast', ok
+        ? { msg: `'${link.query}' 복사 완료 — 새 창에서 검색합니다.`, type: 'ok' }
+        : { msg: '검색어 복사는 막혔지만 새 창에서 검색은 그대로 열립니다.', type: 'err' });
+    });
+  }
+}
+
 function syncProductForm() {
   const p = state.project;
   if (!p || !pane) return;
@@ -1796,7 +1946,7 @@ async function makeProductCaptions() {
   }
 }
 
-export function refreshClips() { renderList(); renderDetail(); renderMosaic(); renderFx(); renderSceneTable(); syncProductForm(); }
+export function refreshClips() { renderList(); renderDetail(); renderMosaic(); renderFx(); renderSceneTable(); syncProductForm(); syncSimilarForm(); }
 export function setSelectedClip(i) {
   state.sel.clip = i;
   renderList(); renderDetail(); renderMosaic(); renderFx(); renderSceneTable();

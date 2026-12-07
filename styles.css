@@ -579,6 +579,22 @@ input[type="checkbox"] { accent-color: var(--accent); width: 14px; height: 14px;
 /* 무료 내장 BGM 목록 */
 .bgm-item.sel { border-color: rgba(255, 216, 77, .55); background: rgba(255, 216, 77, .07); }
 .sfx-play.playing { color: var(--accent); border-color: var(--accent); }
+/* 비슷한 영상 찾기 — 중국어 변환 + 4개 플랫폼 바로가기 */
+.sim-links { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.sim-link {
+  display: flex; align-items: center; justify-content: center; gap: 3px;
+  padding: 10px 6px; border-radius: 9px; text-decoration: none;
+  border: 1px solid var(--line); border-left-width: 3px;
+  background: var(--panel-2); color: var(--text); font-size: 12px; font-weight: 700;
+  transition: border-color .15s, background .15s, color .15s;
+}
+.sim-link:hover { background: var(--panel-3); color: var(--accent); }
+.sim-link[data-sim="xhs"] { border-left-color: #ff2e4d; }
+.sim-link[data-sim="douyin"] { border-left-color: #25f4ee; }
+.sim-link[data-sim="yt"] { border-left-color: #ff0033; }
+.sim-link[data-sim="ig"] { border-left-color: #d62976; }
+.sim-link.off { opacity: .45; }
+.sim-card .ai-status { margin-top: 7px; }
 .sfx-item {
   display: flex; align-items: center; gap: 8px;
   padding: 6px 8px;

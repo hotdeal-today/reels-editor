@@ -116,6 +116,8 @@ export function defaultProject() {
     ad: JSON.parse(JSON.stringify(AD_DEFAULT)),
     // 제품 정보(자막 생성 재료) — 앱을 닫았다 열어도 남습니다.
     product: { name: '', url: '', notes: '' },
+    // 비슷한 영상 찾기 — 상품명과 중국어 검색어를 그대로 기억합니다.
+    similar: { ko: '', zh: '' },
     // 전체 자막 위치 같이 움직이기 (기본 ON) — 자막 하나를 옮기면 모든 구간이 같은 X/Y 로 정렬됩니다.
     posLink: true,
     export: { width: 1080, height: 1920, fps: 30, realtime: false, bitrateMbps: 8, carouselRatio: '4:5', carouselCount: 5 },
@@ -377,6 +379,7 @@ export async function loadProject() {
       mosaic: { ...d.mosaic, ...(p.mosaic || {}) },
       ad: { ...d.ad, ...(p.ad || {}), bg: { ...d.ad.bg, ...((p.ad && p.ad.bg) || {}) } },
       product: { ...d.product, ...(p.product || {}) },
+      similar: { ...d.similar, ...(p.similar || {}) },
       audio: { narration: null, bgm: null, sfx: [], customSfx: [], voice: [], origOn: false, ...(p.audio || {}) },
       export: { ...d.export, ...(p.export || {}) },
       segments: Array.isArray(p.segments) && p.segments.length ? p.segments : d.segments,

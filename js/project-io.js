@@ -65,6 +65,7 @@ export function loadProjectJson(text) {
     },
     audio: { narration: null, bgm: null, sfx: [], customSfx: [], voice: [], ...(raw.audio || {}) },
     export: { ...base.export, ...(raw.export || {}) },
+    similar: { ko: '', zh: '', ...(raw.similar || {}) },
     segments: [],
     updatedAt: Date.now(),
   };
