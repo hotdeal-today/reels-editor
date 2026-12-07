@@ -25,6 +25,25 @@ let narSegListEl = null;
 let narVoiceListEl = null;
 let fullCard = null;
 let bgmCard = null;
+let origCard = null;
+
+// 무료 내장 BGM — audio/ 폴더에 함께 배포하는 AI 인스트루멘탈(저작권 걱정 없이 쓸 수 있습니다).
+//  '넣기'를 누르면 이 파일을 받아 프로젝트 자산으로 저장하고 BGM 트랙에 바로 깔립니다.
+export const BUILTIN_BGM = [
+  { id: 'bright_review', file: 'audio/bright_review.mp3', title: '밝은 리뷰', desc: '어쿠스틱 기타·경쾌한 비트 · 제품 리뷰·쇼핑', sec: 100 },
+  { id: 'travel_vlog', file: 'audio/travel_vlog.mp3', title: '여행 브이로그', desc: '피아노·신스·경쾌한 리듬 · 여행·감성', sec: 93 },
+  { id: 'trendy_shorts', file: 'audio/trendy_shorts.mp3', title: '트렌디 쇼츠', desc: '모던 팝 비트 · 숏폼·핫딜', sec: 91 },
+  { id: 'calm_daily', file: 'audio/calm_daily.mp3', title: '차분한 일상', desc: '로파이·소프트 피아노 · 정보·일상', sec: 88 },
+];
+
+function fmtLen(sec) {
+  const s = Math.max(0, Math.round(Number(sec) || 0));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
+// 무료 음악 미리듣기(한 번에 하나만)
+let libAudio = null;
+let libPreviewId = null;
 let sfxPicker = null;
 let recState = { rec: null, stream: null, timer: null, startedAt: 0 };
 let segRec = null;      // 구간별 마이크 녹음 { segId, btn }
@@ -34,6 +53,11 @@ export function initAudioPanel(el) {
   pane = el;
   const s = loadAiSettings();
   pane.innerHTML = `
+    <div class="sec">
+      <div class="sec-head">🔊 원본 영상 소리 <span class="count" id="origCount"></span></div>
+      <div class="card" id="origCard"></div>
+    </div>
+
     <div class="sec">
       <div class="sec-head">🎙 나레이션 <span class="count" id="narCount"></span></div>
       <div class="card nar-card">
@@ -108,6 +132,7 @@ export function initAudioPanel(el) {
   narVoiceListEl = $('#narVoiceList', pane);
   fullCard = $('#narFullCard', pane);
   bgmCard = $('#bgmCard', pane);
+  origCard = $('#origCard', pane);
   sfxPicker = $('#sfxPicker', pane);
 
   $('#narVoice', pane).value = narrationVoiceNow();
@@ -178,6 +203,7 @@ export function initAudioPanel(el) {
   window.addEventListener('reels:audition-stop', stopAuditionAudio);
 
   renderCustomSfx();
+  renderOrigCard();
   renderNarration();
   renderBgm();
   renderSfxTracks();
@@ -621,6 +647,7 @@ function stopAuditionAudio() {
     try { auditionAudio.pause(); } catch (e) { /* 무시 */ }
     auditionAudio = null;
   }
+  stopLibPreview();
 }
 
 function handleNarAction(act) {
@@ -720,10 +747,141 @@ function renderFullNarration() {
   `;
 }
 
-// ══ BGM ═════════════════════════════════════════════
+// ══ 원본 영상 소리 ══════════════════════════════════
+function renderOrigCard() {
+  if (!origCard) return;
+  const a = state.project.audio;
+  const on = a.origOn === true;
+  const vids = (state.project.clips || []).filter((c) => c.kind === 'video');
+  const cnt = $('#origCount', pane);
+  if (cnt) cnt.textContent = vids.length ? `영상 컷 ${vids.length}개` : '영상 컷 없음';
+  origCard.innerHTML = `
+    <div class="orig-seg" role="group" aria-label="원본 영상 소리 켜기·끄기">
+      <button type="button" data-orig="off" class="${on ? '' : 'on'}" aria-pressed="${on ? 'false' : 'true'}">🔇 원본 소리 끄기</button>
+      <button type="button" data-orig="on" class="${on ? 'on' : ''}" aria-pressed="${on ? 'true' : 'false'}">🔊 원본 소리 켜기</button>
+    </div>
+    <div class="sec-note" style="margin:0">
+      지금 <b style="color:${on ? '#ffe98a' : 'var(--text-2)'}">${on ? '켜짐 — 영상에 담긴 원본 음악이 나옵니다' : '꺼짐 — 원본 음악이 나오지 않습니다'}</b>.<br>
+      유튜브·인스타에 올릴 때 원본 음악은 저작권에 걸리기 쉬워 <b>기본은 꺼짐</b>입니다. 켜면 미리보기와 MP4에 원본 소리가 그대로 담깁니다.
+      ${vids.length ? `<br>영상 컷 ${vids.length}개${vids.some((c) => c.muted) ? ` 중 <b>${vids.filter((c) => c.muted).length}개</b>는 컷별로도 꺼 둠` : ''} — 영상 하나만 끄려면 1. 사진·영상에서 그 컷을 고르세요.` : ''}
+    </div>
+  `;
+}
+
+function setOrigOn(on) {
+  const a = state.project.audio;
+  if ((a.origOn === true) === on) return;
+  a.origOn = on;
+  mixDirty();
+  emit('save');
+  emit('project', { panels: ['audio', 'clips'], select: false });
+  if (state.playing) seek(state.time);   // 재생 중이면 새 믹스로 이어서 재생
+  emit('toast', { msg: on ? '원본 영상 소리를 켰습니다 — 원본 음악이 미리보기·MP4에 함께 담깁니다.' : '원본 영상 소리를 껐습니다 — 원본 음악은 빠집니다.', type: 'ok' });
+}
+
+// ══ BGM ═══════════════════════════════════════════
+function paintLibButtons() {
+  if (!bgmCard) return;
+  bgmCard.querySelectorAll('[data-bgmplay]').forEach((btn) => {
+    const on = btn.dataset.bgmplay === libPreviewId;
+    btn.textContent = on ? '⏸' : '▶';
+    btn.classList.toggle('playing', on);
+    btn.title = on ? '미리듣기 멈추기' : '미리듣기';
+  });
+}
+
+function stopLibPreview() {
+  if (libAudio && !libAudio.paused) { try { libAudio.pause(); } catch (e) {} }
+  libPreviewId = null;
+  paintLibButtons();
+}
+
+function toggleLibPreview(item) {
+  if (!item) return;
+  if (libPreviewId === item.id) { stopLibPreview(); return; }
+  stopAllSpeech();
+  if (!libAudio) {
+    libAudio = new Audio();
+    libAudio.preload = 'auto';
+    libAudio.addEventListener('ended', () => { libPreviewId = null; paintLibButtons(); });
+    libAudio.addEventListener('error', () => {
+      libPreviewId = null; paintLibButtons();
+      emit('toast', { msg: '음악을 불러오지 못했습니다. 잠시 뒤 다시 눌러주세요.', type: 'err' });
+    });
+  }
+  try { libAudio.pause(); } catch (e) {}
+  libAudio.src = new URL(item.file, document.baseURI).href;
+  libPreviewId = item.id;
+  paintLibButtons();
+  libAudio.play().catch(() => {
+    libPreviewId = null;
+    paintLibButtons();
+    emit('toast', { msg: '미리듣기를 재생하지 못했습니다. 한 번 더 눌러주세요.', type: 'err' });
+  });
+}
+
+/** 무료 내장 음악을 BGM으로 넣습니다 — 파일을 받아 자산으로 저장하고 트랙에 바로 깝니다. */
+async function useBuiltinBgm(item) {
+  if (!item) return;
+  const p = state.project;
+  const label = `무료 BGM · ${item.title}`;
+  let asset = null;
+  for (const a of state.assets.values()) {
+    if (a && a.kind === 'audio' && a.name === label) { asset = a; break; }
+  }
+  if (!asset) {
+    emit('toast', { msg: `무료 음악 '${item.title}'을 불러오는 중…` });
+    try {
+      const res = await fetch(new URL(item.file, document.baseURI).href);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const blob = await res.blob();
+      const file = new File([blob], `${label}.mp3`, { type: 'audio/mpeg' });
+      asset = await importAudioFile(file);
+      const live = getAsset(asset.id);
+      if (live) live.name = label;
+    } catch (e) {
+      emit('toast', { msg: '무료 음악을 불러오지 못했습니다: ' + (e.message || e), type: 'err' });
+      return;
+    }
+  }
+  stopLibPreview();
+  p.audio.bgm = {
+    assetId: asset.id,
+    name: label,
+    volume: p.audio.bgm && p.audio.bgm.volume != null ? p.audio.bgm.volume : 40,
+    fadeIn: 1,
+    fadeOut: 1,
+    start: 0,
+    duration: asset.duration || item.sec,
+    builtin: item.id,
+  };
+  mixDirty();
+  emit('save');
+  renderBgm();
+  emit('timeline');
+  if (state.playing) seek(state.time);
+  emit('toast', { msg: `무료 음악 '${item.title}'을 BGM으로 넣었습니다.`, type: 'ok' });
+}
+
 function renderBgm() {
   const b = state.project.audio.bgm;
+  const selId = (b && b.builtin) || null;
+  const selName = b ? b.name : '';
   bgmCard.innerHTML = `
+    <div class="sec-note" style="margin:0 0 7px"><b>무료 내장 음악 4곡</b> — ▶로 듣고 <b style="color:#ffc78a">넣기</b>를 누르면 BGM으로 깔립니다. 모두 가사 없는 인스트루멘탈이라 저작권 걱정 없이 쓸 수 있습니다.</div>
+    <div class="sfx-grid">
+      ${BUILTIN_BGM.map((m) => {
+        const using = selId === m.id || (!selId && selName.startsWith(`무료 BGM · ${m.title}`));
+        return `
+        <div class="sfx-item bgm-item${using ? ' sel' : ''}">
+          <button class="sfx-play" data-bgmplay="${m.id}" type="button" title="미리듣기">▶</button>
+          <div class="sfx-info"><b>${m.title}</b><small>${m.desc}</small></div>
+          <span class="sfx-dur">${fmtLen(m.sec)}</span>
+          <button class="btn tiny sfx-add${using ? ' primary' : ''}" data-bgmuse="${m.id}" type="button"${using ? ' disabled' : ''}>${using ? '사용 중' : '넣기'}</button>
+        </div>`;
+      }).join('')}
+    </div>
+    <div class="sec-head" style="margin:11px 0 6px">내 음악 파일 <span class="count">mp3 · wav · m4a</span></div>
     <div class="audio-file">
       <span class="name ${b ? '' : 'empty'}">${b ? escapeHtml(b.name) : 'BGM 파일을 올려주세요 (.mp3/.wav/.m4a)'}</span>
       ${b ? `<button class="icon-btn sm" data-act="delBgm" type="button" title="삭제">✕</button>` : ''}
@@ -748,6 +906,7 @@ function renderBgm() {
       <div class="sec-note" style="margin:0">영상 길이만큼 반복 재생됩니다.</div>
     ` : ''}
   `;
+  paintLibButtons();
 }
 
 // ══ 효과음 ═════════════════════════════════════════
@@ -818,6 +977,14 @@ async function onClick(e) {
   // 나레이션 경고 배너의 버튼(정리·다시 맞추기·전체 파일 끄기)은 패널 어디에 있든 여기서 처리합니다.
   const narAct = e.target.closest('[data-naract]');
   if (narAct) { handleNarAction(narAct.dataset.naract); return; }
+  // 원본 영상 소리 켜기 / 끄기
+  const origBtn = e.target.closest('[data-orig]');
+  if (origBtn) { setOrigOn(origBtn.dataset.orig === 'on'); return; }
+  // 무료 내장 음악 — 미리듣기 / BGM으로 넣기
+  const bgmPlay = e.target.closest('[data-bgmplay]');
+  if (bgmPlay) { toggleLibPreview(BUILTIN_BGM.find((m) => m.id === bgmPlay.dataset.bgmplay)); return; }
+  const bgmUse = e.target.closest('[data-bgmuse]');
+  if (bgmUse) { await useBuiltinBgm(BUILTIN_BGM.find((m) => m.id === bgmUse.dataset.bgmuse)); return; }
   const prev = e.target.closest('[data-preview]');
   if (prev) {
     const key = prev.dataset.preview;
@@ -982,6 +1149,7 @@ export function selectSfx(id) {
 
 export function refreshAudioPanel() {
   if (!pane) return;
+  renderOrigCard();
   renderCustomSfx();
   renderNarration();
   renderBgm();

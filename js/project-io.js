@@ -74,6 +74,8 @@ export function loadProjectJson(text) {
   next.audio.voice = Array.isArray(next.audio.voice) ? next.audio.voice : [];
   next.audio.sfx = Array.isArray(next.audio.sfx) ? next.audio.sfx : [];
   next.audio.customSfx = Array.isArray(next.audio.customSfx) ? next.audio.customSfx : [];
+  // 원본 영상 소리 — 저장된 값이 없으면 기본 꺼짐.
+  next.audio.origOn = next.audio.origOn === true;
 
   let missingMedia = 0;
   for (const c of raw.clips) {

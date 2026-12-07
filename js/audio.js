@@ -254,8 +254,10 @@ export async function buildMix(duration) {
   const p = state.project;
   if (!p) return oc.startRendering();
 
-  // 1) 클립 원본 오디오
-  for (let i = 0; i < p.clips.length; i++) {
+  // 1) 클립 원본 오디오 — 3. 소리 탭의 '원본 영상 소리'가 켜져 있을 때만 섞습니다(기본 꺼짐).
+  //    꺼짐이면 미리보기·MP4 어디에도 영상에 담긴 원본 음악이 들어가지 않습니다.
+  const origOn = p.audio.origOn === true;
+  for (let i = 0; i < p.clips.length && origOn; i++) {
     const clip = p.clips[i];
     if (clip.kind !== 'video') continue;
     if (clip.muted) continue;

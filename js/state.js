@@ -107,7 +107,9 @@ export function defaultProject() {
     segments: [
       { id: uid('seg'), start: 0, end: 4, title: '', badge: '', subtitle: '', pos: {} },
     ],
-    audio: { narration: null, bgm: null, sfx: [], customSfx: [], voice: [], narrRate: 1, narrVoice: '' },
+    // origOn: 영상 클립에 담긴 '원본 소리(원본 음악)'를 쓸지 — 기본은 꺼짐(음소거).
+    //  유튜브·인스타에 올릴 때 원본 음악은 저작권에 걸리기 쉬워 기본 OFF로 두고, 3. 소리 탭에서 한 번에 켜고 끕니다.
+    audio: { narration: null, bgm: null, sfx: [], customSfx: [], voice: [], narrRate: 1, narrVoice: '', origOn: false },
     // 자막·나레이션 1:1 연동 (기본 ON) — 자막을 옮기거나 길이를 바꾸면 나레이션도 같이 따라갑니다.
     linkNarr: true,
     // 우측 상단 광고 고지 (기본 꺼짐 · 2번 탭에서 켜고 문구를 고릅니다. 제품 자동 만들기는 자동으로 켬)
@@ -375,10 +377,12 @@ export async function loadProject() {
       mosaic: { ...d.mosaic, ...(p.mosaic || {}) },
       ad: { ...d.ad, ...(p.ad || {}), bg: { ...d.ad.bg, ...((p.ad && p.ad.bg) || {}) } },
       product: { ...d.product, ...(p.product || {}) },
-      audio: { narration: null, bgm: null, sfx: [], customSfx: [], voice: [], ...(p.audio || {}) },
+      audio: { narration: null, bgm: null, sfx: [], customSfx: [], voice: [], origOn: false, ...(p.audio || {}) },
       export: { ...d.export, ...(p.export || {}) },
       segments: Array.isArray(p.segments) && p.segments.length ? p.segments : d.segments,
     };
+    // 저장본에 origOn이 없으면(예전 프로젝트) 기본값 그대로 '원본 소리 꺼짐'으로 시작합니다.
+    state.project.audio.origOn = state.project.audio.origOn === true;
     migrateMosaic(state.project.mosaic);
     for (const c of state.project.clips || []) { if (c.mosaic) migrateMosaic(c.mosaic); }
     if (prevFx < FX_VERSION) {

@@ -566,6 +566,19 @@ input[type="checkbox"] { accent-color: var(--accent); width: 14px; height: 14px;
 
 /* ── 오디오 패널 ──────────────────────── */
 .sfx-grid { display: grid; grid-template-columns: 1fr; gap: 5px; }
+/* 원본 영상 소리 끄기·켜기 — 3. 소리 탭 맨 위 */
+.orig-seg { display: flex; gap: 5px; background: #10141a; border: 1px solid var(--line); border-radius: 10px; padding: 4px; margin-bottom: 8px; }
+.orig-seg button {
+  flex: 1; padding: 10px 6px; border: 0; border-radius: 7px; cursor: pointer;
+  background: transparent; color: var(--muted); font: inherit; font-size: 12.5px; font-weight: 700;
+  transition: background .15s, color .15s;
+}
+.orig-seg button:hover { color: var(--text); }
+.orig-seg button.on { background: rgba(255, 216, 77, .16); color: #ffe98a; box-shadow: 0 1px 4px rgba(0, 0, 0, .35); }
+.orig-seg button[data-orig="off"].on { background: rgba(150, 163, 180, .18); color: var(--text); }
+/* 무료 내장 BGM 목록 */
+.bgm-item.sel { border-color: rgba(255, 216, 77, .55); background: rgba(255, 216, 77, .07); }
+.sfx-play.playing { color: var(--accent); border-color: var(--accent); }
 .sfx-item {
   display: flex; align-items: center; gap: 8px;
   padding: 6px 8px;

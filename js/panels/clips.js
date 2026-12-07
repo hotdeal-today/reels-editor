@@ -976,6 +976,8 @@ export function renderDetail() {
   const kf = kfOf(clip);
   const asset = getAsset(clip.assetId);
   const isVideo = clip.kind === 'video';
+  // 3. 소리 탭의 전체 토글 — 꺼져 있으면 컷별 소리도 나오지 않습니다.
+  const origOn = !!(state.project.audio && state.project.audio.origOn === true);
   const maxT = isVideo ? Math.max(0.2, clip.srcDuration || (asset && asset.duration) || 1) : 0;
   const speedBtns = [0.5, 0.75, 1, 1.25, 1.5, 2].map((s) =>
     `<button type="button" data-speed="${s}" class="${Number(clip.speed) === s ? 'on' : ''}">${s}x</button>`).join('');
@@ -1007,10 +1009,11 @@ export function renderDetail() {
         <div class="row"><label>재생 속도</label><div class="seg-btns grow" id="speedBtns">${speedBtns}</div></div>
         <div class="row">
           <label>원본 음성</label>
-          <input type="range" class="grow" data-field="volume" min="0" max="100" step="5" value="${clip.volume ?? 100}" ${clip.muted ? 'disabled' : ''}>
+          <input type="range" class="grow" data-field="volume" min="0" max="100" step="5" value="${clip.volume ?? 100}" ${clip.muted || !origOn ? 'disabled' : ''}>
           <span class="val" data-val="volume">${clip.volume ?? 100}%</span>
-          <button class="btn tiny ${clip.muted ? 'danger' : 'ghost'}" data-act="mute" type="button">${clip.muted ? '음소거됨' : '음소거'}</button>
+          <button class="btn tiny ${clip.muted ? 'danger' : 'ghost'}" data-act="mute" type="button"${origOn ? '' : ' disabled'}>${clip.muted ? '이 컷 소리 켜기' : '이 컷 소리 끄기'}</button>
         </div>
+        ${origOn ? '' : '<div class="sec-note" style="margin:0 0 6px">전체 원본 소리가 꺼져 있어 이 컷 소리도 나오지 않습니다 — 3. 소리 탭 맨 위에서 켜면 들립니다.</div>'}
       ` : `
         <div class="row">
           <label>표시 길이</label>
