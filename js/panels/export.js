@@ -11,8 +11,8 @@ import { loadBlogStore } from '../blog.js';
 import { loadBlogIntoProject } from '../blogflow.js';
 import { buildZip } from '../zip.js';
 import {
-  CAPTION_CHANNELS, loadCaptionState, saveCaptionState, buildCaptionPrompt, parseCaptions,
-  buildLocalCaptions, checkNaverClipCaption, extractKeywords, normalizeBlogUrl,
+  CAPTION_CHANNELS, loadExportCaptionState, saveExportCaptionState, buildCaptionPrompt, parseCaptions,
+  buildLocalCaptions, checkNaverClipCaption, extractKeywords,
 } from '../captions.js';
 import { loadAiSettings, listModels, pickModels, askGeminiText } from '../ai.js';
 import { pause, requestRender } from '../player.js';
@@ -152,7 +152,8 @@ export function initExportPanel(el) {
 
     <div class="sec" data-sec="cap">
       <div class="sec-head">📝 5채널 캡션 <span class="count">인스타 · 네이버 클립 · 유튜브 · 페이스북 · 스레드</span></div>
-      <div class="sec-note" style="margin:0 0 7px">5번 AI 세팅에서 블로그를 불러왔으면 그 본문으로, 없으면 <b>지금 릴스 자막</b>으로 만듭니다.</div>
+      <div class="sec-note" style="margin:0 0 7px">지금 만든 릴스 영상·상품 정보 기준으로 5채널 캡션을 만듭니다.</div>
+      <div class="sec-note" style="margin:0 0 7px;font-size:10.5px;color:var(--muted)">상품명·메모·링크, 릴스 제목, 타임라인 자막, 광고 표기를 재료로 씁니다. 5번 AI 세팅의 블로그 글은 쓰지 않습니다.</div>
       <div class="row" style="gap:6px">
         <button class="btn sm primary grow" id="exCapGen" type="button">✨ 5채널 캡션 만들기</button>
       </div>
@@ -859,10 +860,10 @@ function bindCaptions() {
   out.addEventListener('input', (e) => {
     const id = e.target.dataset.captext;
     if (!id) return;
-    const cap = loadCaptionState();
+    const cap = loadExportCaptionState();
     cap.captions[id] = e.target.value;
     clearTimeout(capSaveTimer);
-    capSaveTimer = setTimeout(() => saveCaptionState({ captions: cap.captions }), 500);
+    capSaveTimer = setTimeout(() => saveExportCaptionState({ captions: cap.captions }), 500);
     updateCapFoot(id);
   });
   out.addEventListener('click', async (e) => {
@@ -892,7 +893,7 @@ function renderExCaptions() {
   if (!out) return;
   const active = document.activeElement;
   if (active && active.matches && active.matches('[data-captext]')) return; // 입력 중이면 건드리지 않음
-  const cap = loadCaptionState();
+  const cap = loadExportCaptionState();
   out.innerHTML = CAPTION_CHANNELS.map((ch) => {
     const text = cap.captions[ch.id] || '';
     return `<div class="cap-card" data-capcard="${ch.id}">
@@ -902,7 +903,7 @@ function renderExCaptions() {
         <button class="btn tiny" data-capcopy="${ch.id}" type="button">📋 복사</button>
       </div>
       <div class="cap-hint">${escapeHtml(ch.hint)}</div>
-      <textarea class="cap-text" data-captext="${ch.id}" rows="4" placeholder="아직 캡션이 없습니다. 위에서 만들거나 AI 세팅 탭에서 만들면 채워집니다.">${escapeHtml(text)}</textarea>
+      <textarea class="cap-text" data-captext="${ch.id}" rows="4" placeholder="아직 캡션이 없습니다. 위에서 [5채널 캡션 만들기]를 누르면 이 릴스 기준으로 채워집니다.">${escapeHtml(text)}</textarea>
       <div class="cap-foot"><span data-capcount="${ch.id}"></span><span data-capwarn="${ch.id}"></span></div>
     </div>`;
   }).join('');
@@ -933,22 +934,44 @@ function updateCapFoot(id) {
 
 let exModels = null;
 
-/** 캡션 생성 본체 — 자동(불러오기 직후)과 버튼 모두 여기를 부릅니다. */
+/**
+ * 4번 내보내기 탭 5채널 캡션의 재료 — 오직 지금 이 릴스 프로젝트만 봅니다. (v21)
+ *  상품명·메모·사이트/블로그 링크 · 릴스 제목 · 현재 타임라인 자막 · 광고 ON/OFF
+ *  5번 AI 세팅의 블로그 글(localStorage reels.captions.v1)은 읽지도 않습니다.
+ */
+function exportCaptionSource() {
+  const p = (state && state.project) || {};
+  const prod = p.product || {};
+  const name = String(p.name || '').trim();
+  const lines = (p.segments || [])
+    .map((sg) => String((sg && (sg.subtitle || sg.title)) || '').replace(/\s+/g, ' ').trim())
+    .filter(Boolean);
+  const adOn = !!(p.ad && p.ad.on);
+  const adText = String((p.ad && p.ad.text) || '광고').trim() || '광고';
+  const title = (name && name !== '새 릴스') ? name : (String(prod.name || '').trim() || lines[0] || '');
+  const parts = [];
+  if (prod.name) parts.push(`상품명: ${prod.name}`);
+  if (prod.notes) parts.push(`상품 메모: ${String(prod.notes).trim()}`);
+  if (prod.url) parts.push(`사이트·블로그 링크: ${prod.url}`);
+  if (name && name !== '새 릴스') parts.push(`릴스 이름: ${name}`);
+  if (lines.length) parts.push(`타임라인 자막 ${lines.length}줄:\n${lines.join('\n')}`);
+  parts.push(`광고 표기: ${adOn ? `있음 (${adText} — 제휴·광고 콘텐츠)` : '없음'}`);
+  const empty = !prod.name && !String(prod.notes || '').trim() && !prod.url && !lines.length;
+  // 키 없이 기본 캡션을 만들 때 쓰는 압축 없는 본문(라벨 없이) — 엉퉴한 해시태그를 막습니다.
+  const plain = [prod.name, String(prod.notes || '').trim(), ...lines].filter(Boolean).join('\n');
+  return { title, body: parts.join('\n'), plain, url: String(prod.url || ''), adOn, empty, lineCount: lines.length };
+}
+
+/** 캡션 생성 본체 — 버튼이 부릅니다. (이 릴스 정보만 사용 · 결과도 4번 전용 저장소) */
 async function buildCaptionsCore() {
-  const cap = loadCaptionState();
-  let body = (cap.body || '').trim();
-  let title = cap.title || '';
-  // 4번 탭에서는 블로그 본문 없이도 '지금 릴스 자막'으로 캡션을 만들 수 있게 합니다.
-  if (body.length < 40) {
-    const p = state.project;
-    const lines = ((p && p.segments) || []).map((sg) => String(sg.subtitle || sg.title || '').trim()).filter(Boolean);
-    if (lines.length) {
-      body = `${title || (p && p.name) || ''}\n${lines.join('\n')}`.trim();
-      title = title || (p && p.name) || '';
-    }
+  const src = exportCaptionSource();
+  if (src.empty) {
+    capStatus('이 릴스에 쓸 재료가 없습니다. 1번 사진·영상에서 상품명·메모를 넣거나, 2번에서 자막을 먼저 넣어 주세요.', 'err');
+    return null;
   }
-  if (!body || body.length < 40) { capStatus('본문이 없습니다. 5번 AI 세팅에서 블로그를 불러오거나, 2번에서 자막을 먼저 넣어 주세요.', 'err'); return null; }
-  const keywords = extractKeywords({ title: cap.title, body, n: 3 });
+  const body = src.body;
+  const title = src.title;
+  const keywords = extractKeywords({ title, body: src.plain, n: 3 });
   const s = loadAiSettings();
   let caps = null;
   if (s.apiKey) {
@@ -959,26 +982,26 @@ async function buildCaptionsCore() {
         exModels = pickModels(ids, s);
         model = exModels.text || model;
       }
-      capStatus(`Gemini(${model})가 5채널 캡션을 만드는 중… (10~30초)`, 'warn');
+      capStatus(`Gemini(${model})가 이 릴스 정보로 5채널 캡션을 만드는 중… (10~30초)`, 'warn');
       const raw = await askGeminiText({
         apiKey: s.apiKey,
         model,
-        prompt: buildCaptionPrompt(body, { url: cap.url, title: cap.title, keywords }),
+        prompt: buildCaptionPrompt(body, { url: src.url, title, keywords, mode: 'reel' }),
       });
-      caps = parseCaptions(raw, { body, title: cap.title, keywords });
+      caps = parseCaptions(raw, { body, title, keywords });
     } catch (e) {
-      capStatus('Gemini 실패 — 블로그 본문으로 기본 캡션을 만듭니다. (' + (e.message || e) + ')', 'warn');
+      capStatus('Gemini 실패 — 이 릴스 정보로 기본 캡션을 만듭니다. (' + (e.message || e) + ')', 'warn');
     }
   }
   if (!caps) {
-    const local = buildLocalCaptions({ title: cap.title, body, hashtags: [], url: cap.url });
-    caps = parseCaptions(JSON.stringify(local), { body, title: cap.title, keywords: local.keywords });
+    const local = buildLocalCaptions({ title, body: src.plain, hashtags: [], url: src.url, mode: 'reel', ad: src.adOn });
+    caps = parseCaptions(JSON.stringify(local), { body: src.plain, title, keywords: local.keywords });
   }
-  const merged = { ...cap.captions, ...caps };
-  saveCaptionState({ captions: merged });
+  const cur = loadExportCaptionState();
+  saveExportCaptionState({ captions: { ...cur.captions, ...caps } });
   renderExCaptions();
-  capStatus('5채널 캡션 완료 — 네이버 클립은 고정 태그 2개 + 핵심 태그 3개로 맞췄습니다.', 'ok');
-  emit('project', { panels: ['ai'] });
+  const n = CAPTION_CHANNELS.filter((c) => (caps[c.id] || '').trim()).length;
+  capStatus(`5채널 캡션 완료 — 이 릴스 기준 ${n}개 채널${s.apiKey ? '' : ' (Gemini 키가 없어 릴스 정보로 기본 캡션)'}. 5번 AI 세팅의 블로그 글은 쓰지 않았습니다.`, n === 5 ? 'ok' : 'warn');
   return caps;
 }
 
@@ -987,7 +1010,7 @@ async function generateCaptionsInExport() {
   const btn = $('#exCapGen', pane);
   exCapBusy = true;
   btn.disabled = true;
-  capStatus('5채널 캡션을 만드는 중…', 'warn');
+  capStatus('이 릴스 정보로 5채널 캡션을 만드는 중…', 'warn');
   try {
     await buildCaptionsCore();
   } catch (e) {

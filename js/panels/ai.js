@@ -114,6 +114,9 @@ export function initAiPanel(el) {
           위 <b>📥 블로그 URL</b> 한 칸에서 불러오면 제목·본문이 자동으로 채워집니다. 본문을 직접 붙여넣어도 됩니다.
           (URL만 무료 텍스트 추출 서비스로 전달되고, 사진·본문은 이 브라우저 안에서만 처리됩니다.)
         </div>
+        <div class="sec-note" style="margin:0 0 7px;font-size:10.5px;color:var(--muted)">
+          이 칸은 <b>불러온 블로그·홈페이지 글 본문</b>만 보고 캡션을 만듭니다. 4번 내보내기의 릴스 캡션과는 따로 저장되고 서로 섞이지 않습니다.
+        </div>
         <textarea id="capBody" class="ai-textarea" rows="6" placeholder="블로그 본문을 붙여넣으세요 (제목 + 본문)"></textarea>
         <div class="cap-meta" id="capMeta"></div>
         <div class="row" style="gap:6px">

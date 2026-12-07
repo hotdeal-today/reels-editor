@@ -47,6 +47,10 @@ export const CAPTION_CHANNELS = [
 ];
 
 export const CAPTION_STORE_KEY = 'reels.captions.v1';
+// 4번 내보내기 탭 전용 캡션 저장소 — 5번 AI 세팅(블로그 글) 캡션과 완전히 따로 둡니다. (v21)
+//  · 5번: 블로그/홈페이지 글 본문 → CAPTION_STORE_KEY
+//  · 4번: 지금 이 릴스 영상·상품 정보 → EXPORT_CAPTION_STORE_KEY
+export const EXPORT_CAPTION_STORE_KEY = 'reels.captions.export.v1';
 const MAX_BODY_CHARS = 9000;
 
 // 네이버 클립 규격 — 고정 해시태그 2개 + 유도 문구
@@ -78,6 +82,29 @@ export function saveCaptionState(patch) {
   const cur = loadCaptionState();
   const next = { ...cur, ...(patch || {}) };
   try { localStorage.setItem(CAPTION_STORE_KEY, JSON.stringify(next)); } catch (e) { /* 용량 초과 무시 */ }
+  return next;
+}
+
+/** 4번 내보내기 탭 캡션 — 캡션 글만 담습니다(블로그 url·본문·제목은 5번 것입니다). */
+export function loadExportCaptionState() {
+  const out = { captions: {} };
+  try {
+    const raw = JSON.parse(localStorage.getItem(EXPORT_CAPTION_STORE_KEY) || '{}');
+    if (raw && typeof raw === 'object' && raw.captions && typeof raw.captions === 'object') {
+      for (const ch of CAPTION_CHANNELS) {
+        if (typeof raw.captions[ch.id] === 'string') out.captions[ch.id] = raw.captions[ch.id];
+      }
+    }
+  } catch (e) { /* 무시 */ }
+  return out;
+}
+
+export function saveExportCaptionState(patch) {
+  const cur = loadExportCaptionState();
+  const next = { ...cur, ...(patch || {}) };
+  try {
+    localStorage.setItem(EXPORT_CAPTION_STORE_KEY, JSON.stringify({ captions: next.captions || {} }));
+  } catch (e) { /* 용량 초과 무시 */ }
   return next;
 }
 
@@ -293,23 +320,27 @@ function tagLine(tags) {
   return tags.join(' ');
 }
 
-/** 키 없이 블로그 본문만으로 만드는 5채널 캡션 */
-export function buildLocalCaptions({ title = '', body = '', hashtags = [], url = '' } = {}) {
+/** 키 없이 본문/영상 정보만으로 만드는 5채널 캡션 — mode 'reel'은 4번 내보내기(제품 릴스)용 */
+export function buildLocalCaptions({ title = '', body = '', hashtags = [], url = '', mode = 'blog', ad = false } = {}) {
+  const reel = mode === 'reel';
   const ownTags = (hashtags && hashtags.length) ? hashtags : (String(body || '').match(/#[^\s#]{1,20}/g) || []);
   const kw = extractKeywords({ title, body, hashtags: ownTags, n: 3 });
-  const fill = ['여행추천', '숙소추천', '주말여행'].filter((k) => !kw.includes(k));
-  while (kw.length < 3) kw.push(fill.shift() || '여행정보');
+  const fill = reel ? ['제품추천', '리뷰', '일상'] : ['여행추천', '숙소추천', '주말여행'];
+  while (kw.length < 3) kw.push(fill.shift() || (reel ? '추천템' : '여행정보'));
+  const cta = reel ? '자세한 사용 후기와 정보는 프로필 링크에서 확인할 수 있습니다.' : CLIP_CTA;
   const clipTags = [...CLIP_FIXED_TAGS, ...kw.slice(0, 3).map((k) => `#${k}`)];
   const info = pickInfoLines(body, 3);
   const head = hookFromTitle(title);
-  const infoLines = info.length ? info : ['사진으로 먼저 분위기 보고 가세요.'];
-  const extraTags = [...kw.map((k) => `#${k}`), '#여행스타그램', '#국내여행', '#호캉스', '#여행기록', '#주말나들이'];
+  const infoLines = info.length ? info : [reel ? '영상에서 직접 보시는 게 제일 빠릅니다.' : '사진으로 먼저 분위기 보고 가세요.'];
+  const extraTags = reel
+    ? [...kw.map((k) => `#${k}`), '#제품리뷰', '#추천템', '#일상', '#리뷰', ...(ad ? ['#광고'] : [])]
+    : [...kw.map((k) => `#${k}`), '#여행스타그램', '#국내여행', '#호캉스', '#여행기록', '#주말나들이'];
 
   const naverClip = [
     head,
     ...infoLines.slice(0, 3),
     '',
-    CLIP_CTA,
+    cta,
     tagLine(clipTags),
   ].join('\n');
 
@@ -329,23 +360,25 @@ export function buildLocalCaptions({ title = '', body = '', hashtags = [], url =
     '',
     ...infoLines.slice(0, 3),
     '',
-    `전체 후기는 블로그에 정리했습니다.${url ? ' ' + url : ''}`,
+    reel
+      ? `사용 장면은 영상에 담았습니다.${url ? ' ' + url : ''}`
+      : `전체 후기는 블로그에 정리했습니다.${url ? ' ' + url : ''}`,
     '',
-    Array.from(new Set([...kw.map((k) => `#${k}`), '#여행'])).slice(0, 4).join(' '),
+    Array.from(new Set([...kw.map((k) => `#${k}`), reel ? '#제품리뷰' : '#여행', ...(reel && ad ? ['#광고'] : [])])).slice(0, 4).join(' '),
   ].join('\n');
 
   const facebook = [
     head,
     infoLines[0] || '',
     '',
-    '자세한 사진과 정보는 블로그에 올려뒀어요.',
+    reel ? '자세한 사용 장면은 영상에 담았어요.' : '자세한 사진과 정보는 블로그에 올려뒀어요.',
   ].filter((l) => l !== undefined).join('\n').replace(/\n{3,}/g, '\n\n');
 
   const threads = [
     casualize(head.replace(/[!]+$/, '')),
     casualize(infoLines[0] || ''),
     casualize(infoLines[1] || ''),
-    '자세한 건 블로그에 정리해뒀어',
+    reel ? '자세한 건 영상에 다 담았어' : '자세한 건 블로그에 정리해뒀어',
   ].filter(Boolean).join('\n\n');
 
   return {
@@ -410,15 +443,20 @@ function channelRules() {
   ].join('\n');
 }
 
-export function buildCaptionPrompt(body, { url = '', title = '', keywords = [] } = {}) {
+export function buildCaptionPrompt(body, { url = '', title = '', keywords = [], mode = 'blog' } = {}) {
   const src = String(body || '').trim();
   const clipped = src.length > MAX_BODY_CHARS ? src.slice(0, MAX_BODY_CHARS) : src;
   const kw = (keywords && keywords.length) ? keywords : extractKeywords({ title, body: src, n: 3 });
+  // mode 'reel' = 4번 내보내기(이 릴스 영상·상품 정보만) · 'blog' = 5번 AI 세팅(블로그·홈페이지 글 본문)
+  const reel = mode === 'reel';
   return [
     '너는 한국 여행·리빙·경제 블로그를 운영하는 사람의 SNS 담당자다.',
-    '아래 블로그 본문 하나를 읽고, 같은 내용을 5개 채널에 맞게 다시 쓴 캡션을 만든다.',
+    reel
+      ? '아래 릴스 영상 정보(상품명·메모·링크·제목·타임라인 자막·광고 표기)를 읽고, 이 영상에 맞는 5개 채널 캡션을 만든다.'
+      : '아래 블로그 본문 하나를 읽고, 같은 내용을 5개 채널에 맞게 다시 쓴 캡션을 만든다.',
     '',
     '[공통 규칙]',
+    ...(reel ? ['- 아래 영상 정보에 있는 내용만 쓴다. 다른 글·다른 장소·다른 상품 이야기를 끌어오지 않는다.'] : []),
     '- 한국어 구어체. 사람이 말하듯 쓴다. "~습니다" 남발, 번역투, AI 티 나는 광고 문구("놓치지 마세요!" 같은 상투구) 금지.',
     '- 사실은 본문에 있는 것만 쓴다. 가격·시간·위치·주의점은 본문 그대로. 없는 사실을 만들지 않는다.',
     '- 캡션은 "핵심 정보가 실제로 들어 있어야" 한다. 제목만 반복하거나 "자세한 내용은 블로그에서"로 끝내지 말고, 가격·혜택·포인트·위치 같은 구체적인 값을 2~3개 넣는다.',
@@ -432,9 +470,9 @@ export function buildCaptionPrompt(body, { url = '', title = '', keywords = [] }
     `- 고정 2개: ${CLIP_FIXED_TAGS.join(' ')} (글자 그대로)`,
     `- 연관 3개 예시: ${kw.map((k) => `#${k}`).join(' ') || '#여행 #숙소추천 #주말여행'}`,
     '',
-    title ? `[글 제목] ${title}` : '',
-    url ? `[블로그 주소] ${url}` : '',
-    '[블로그 본문]',
+    title ? `[${reel ? '릴스 제목' : '글 제목'}] ${title}` : '',
+    url ? `[${reel ? '상품·블로그 링크' : '블로그 주소'}] ${url}` : '',
+    reel ? '[릴스 영상 정보]' : '[블로그 본문]',
     clipped || '(본문 없음)',
     '',
     '[출력] 설명 없이 아래 JSON 하나만. 각 값은 줄바꿈(\\n)을 넣은 하나의 문자열.',
