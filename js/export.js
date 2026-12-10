@@ -255,6 +255,7 @@ async function exportWithRecorder({ width, height, fps, bitrate, onProgress, onL
     throw new Error('녹화된 데이터가 없습니다(이 브라우저의 영상 녹화가 실패했습니다). 브라우저를 새로 고친 뒤 다시 내보내 주세요.');
   }
   const ext = (out.mime || '').includes('mp4') ? 'mp4' : 'webm';
+  if (ext === 'webm') warnings.push('이 브라우저에서는 MP4 녹화가 안 돼 webm으로 저장했습니다 — 인스타·유튜브 업로드가 안 될 수 있으니, 브라우저를 새로 고치거나 PC 크롬에서 다시 내보내 주세요.');
   onLog(`녹화 완료 (${(out.blob.size / 1024 / 1024).toFixed(1)}MB)`);
   warnings.forEach((w) => onLog(`⚠ ${w}`));
   return { blob: out.blob, ext, codecInfo: out.mime || 'MediaRecorder 기본값', warnings };
