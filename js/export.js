@@ -215,6 +215,53 @@ async function exportWithRecorder({ width, height, fps, bitrate, onProgress, onL
   onLog('오디오 믹스 완료 — 실시간으로 녹화합니다.');
   if (document.hidden) onLog('지금 이 화면이 가려져 있습니다 — 내보내는 동안 이 화면을 켜 두세요.');
 
+  // ① 첫 프레임 워밍업 — 첫 컷 사진·영상을 미리 디코딩·시킹해 둡니다.
+  //    이걸 건너뛰면 녹화 시작 직후 0.3~1.5초가 '정지 화면 + 무음'으로 찍혔습니다.
+  await drawExportFrame(ctx, 0);
+  await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  await drawExportFrame(ctx, 0);
+
+  // ② 화면 꺼짐 잠금 (위 requestScreenWakeLock 설명)
+  let wake = await requestScreenWakeLock();
+  if (!wake) onLog('화면 꺼짐 잠금을 지원하지 않는 브라우저입니다 — 내보내는 동안 화면을 켜 두세요(다른 앱으로 이동하지 마세요).');
+
+  const MIMES = [
+    'video/mp4;codecs=avc1.640028,mp4a.40.2',
+    'video/mp4;codecs=avc1.4D0028,mp4a.40.2',
+    'video/mp4;codecs=avc1',
+    'video/mp4',
+    'video/webm;codecs=vp9,opus',
+    'video/webm;codecs=vp8,opus',
+    'video/webm',
+  ];
+  // isTypeSupported는 '된다'고 하는데 실제 인코딩에서 실패하는 브라우저가 있습니다(예: AAC 인코더 없음).
+  //  → 데이터가 하나도 안 나오면 다음 형식으로 한 번 더 시도합니다.
+  const candidates = MIMES.filter((m) => window.MediaRecorder && MediaRecorder.isTypeSupported(m)).concat('');
+
+  let out = null;
+  const warnings = [];
+  for (let i = 0; i < candidates.length; i++) {
+    const mime = candidates[i];
+    if (i > 0) onLog(`다른 형식으로 다시 시도합니다 (${mime || '브라우저 기본값'}) — 다시 ${duration.toFixed(0)}초 녹화합니다.`);
+    const r = await recordOnce({ mime, canvas, ctx, mix, duration, fps, bitrate, onProgress, onLog });
+    warnings.push(...r.warnings);
+    out = { ...r, mime };
+    if (r.blob && r.blob.size > 0) break;
+    onLog(`⚠ ${mime || '기본값'} 녹화에서 데이터가 나오지 않았습니다.`);
+  }
+
+  try { wake && wake.release && wake.release(); } catch (e) {}
+  if (!out || !out.blob || !out.blob.size) {
+    throw new Error('녹화된 데이터가 없습니다(이 브라우저의 영상 녹화가 실패했습니다). 브라우저를 새로 고친 뒤 다시 내보내 주세요.');
+  }
+  const ext = (out.mime || '').includes('mp4') ? 'mp4' : 'webm';
+  onLog(`녹화 완료 (${(out.blob.size / 1024 / 1024).toFixed(1)}MB)`);
+  warnings.forEach((w) => onLog(`⚠ ${w}`));
+  return { blob: out.blob, ext, codecInfo: out.mime || 'MediaRecorder 기본값', warnings };
+}
+
+/** 한 가지 형식으로 실제 녹화해 봅니다(실패하면 빈 blob을 돌려줍니다). */
+async function recordOnce({ mime, canvas, ctx, mix, duration, fps, bitrate, onProgress, onLog }) {
   const ac = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 48000 });
   await ac.resume();
   const dest = ac.createMediaStreamDestination();
@@ -227,31 +274,19 @@ async function exportWithRecorder({ width, height, fps, bitrate, onProgress, onL
   const videoStream = canvas.captureStream(fps);
   const stream = new MediaStream([...videoStream.getVideoTracks(), ...dest.stream.getAudioTracks()]);
 
-  const mimes = [
-    'video/mp4;codecs=avc1.640028,mp4a.40.2',
-    'video/mp4;codecs=avc1.4D0028,mp4a.40.2',
-    'video/mp4;codecs=avc1',
-    'video/mp4',
-    'video/webm;codecs=vp9,opus',
-    'video/webm;codecs=vp8,opus',
-    'video/webm',
-  ];
-  const mime = mimes.find((m) => window.MediaRecorder && MediaRecorder.isTypeSupported(m)) || '';
   onLog(`MediaRecorder: ${mime || '기본값'}`);
   const rec = new MediaRecorder(stream, mime ? { mimeType: mime, videoBitsPerSecond: Math.round(bitrate), audioBitsPerSecond: 192000 } : undefined);
   const chunks = [];
+  const recErrors = [];
   rec.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
+  rec.onerror = (e) => {
+    const msg = String((e && e.error && (e.error.message || e.error.name)) || 'recorder error');
+    recErrors.push(msg);
+    onLog(`⚠ 녹화 오류: ${msg}`);
+  };
   const stopped = new Promise((res) => { rec.onstop = res; });
 
-  // ① 첫 프레임 워밍업 — 첫 컷 사진·영상을 미리 디코딩·시킹해 둡니다.
-  //    이걸 건너뛰면 녹화 시작 직후 0.3~1.5초가 '정지 화면 + 무음'으로 찍혔습니다.
   await drawExportFrame(ctx, 0);
-  await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-  await drawExportFrame(ctx, 0);
-
-  // ② 화면 꺼짐 잠금 (위 requestScreenWakeLock 설명)
-  let wake = await requestScreenWakeLock();
-  if (!wake) onLog('화면 꺼짐 잠금을 지원하지 않는 브라우저입니다 — 내보내는 동안 화면을 켜 두세요(다른 앱으로 이동하지 마세요).');
 
   const lead = 0.08;                 // 녹화기·오디오를 같은 순간에 붙이기 위한 최소 프리롤(사람이 못 느끼는 길이)
   let t0 = performance.now() + lead * 1000;
@@ -276,7 +311,7 @@ async function exportWithRecorder({ width, height, fps, bitrate, onProgress, onL
       lastTick = performance.now();
       try { ac.resume(); } catch (e) {}
       try { if (rec.state === 'paused') rec.resume(); } catch (e) {}
-      requestScreenWakeLock().then((w) => { if (w) wake = w; });
+      requestScreenWakeLock();   // 화면이 돌아오면 잠금을 다시 잡습니다
       onLog(`이어서 녹화합니다 (${(gap / 1000).toFixed(1)}초 쉼).`);
     }
   };
@@ -290,6 +325,7 @@ async function exportWithRecorder({ width, height, fps, bitrate, onProgress, onL
   await new Promise((resolve) => {
     const tick = () => {
       const now = performance.now();
+      if (recErrors.length) { resolve(); return; }
       if (pausedAt) { lastTick = now; requestAnimationFrame(tick); return; }
       const gapMs = now - lastTick;
       lastTick = now;
@@ -322,21 +358,18 @@ async function exportWithRecorder({ width, height, fps, bitrate, onProgress, onL
   });
 
   document.removeEventListener('visibilitychange', onVisibility);
-  try { wake && wake.release && wake.release(); } catch (e) {}
   try { src.stop(); } catch (e) {}
-  rec.stop();
-  await stopped;
+  try { if (rec.state !== 'inactive') rec.stop(); } catch (e) {}
+  // 오류로 스스로 끝난 경우 onstop이 오지 않을 수 있어 오래 기다리지 않습니다.
+  await Promise.race([stopped, new Promise((r) => setTimeout(r, 2500))]);
   try { stream.getTracks().forEach((t) => t.stop()); } catch (e) {}
   try { await ac.close(); } catch (e) {}
 
-  const ext = mime.includes('mp4') ? 'mp4' : 'webm';
-  const blob = new Blob(chunks, { type: mime.split(';')[0] || 'video/webm' });
-  onLog(`녹화 완료 (${(blob.size / 1024 / 1024).toFixed(1)}MB)`);
+  const blob = new Blob(chunks, { type: (mime || 'video/webm').split(';')[0] });
   const warnings = [];
   if (stallCount) warnings.push(`녹화 중 화면이 ${stallCount}번 멈췄습니다 — 그 구간이 정지 화면이면 화면을 켜 둔 채로 한 번 더 내보내 주세요.`);
   if (hideCount) warnings.push(`내보내는 동안 화면이 ${hideCount}번 가려졌습니다 — 멈춘 구간은 빼고 녹화했지만, 처음부터 끝까지 이 화면을 켜 두면 가장 깨끗합니다.`);
-  warnings.forEach((w) => onLog(`⚠ ${w}`));
-  return { blob, ext, codecInfo: mime || 'MediaRecorder 기본값', warnings };
+  return { blob, warnings };
 }
 
 /** 내보내기 진입점 */
