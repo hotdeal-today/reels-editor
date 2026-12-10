@@ -60,6 +60,9 @@ export function initExportPanel(el) {
       <label class="switch" style="margin-bottom:9px;display:flex">
         <input type="checkbox" id="realtimeChk"> 실시간 녹화 모드 (호환 모드 — 영상 길이만큼 시간이 걸립니다)
       </label>
+      <div class="sec-note" style="margin:-4px 0 9px">
+        내보내는 동안 <b>이 화면을 켜 두세요</b>. 화면이 꺼지거나 다른 앱으로 이동하면 그 순간이 정지 화면·무음으로 녹화되던 문제가 있어, 지금은 화면 꺼짐을 잠그고 가려지면 자동으로 멈췄다 이어 붙입니다.
+      </div>
       <button class="btn primary block" id="doExport" type="button" style="padding:11px">MP4 내보내기</button>
       <div class="progress-wrap"><i id="expProgress"></i></div>
       <div class="export-log" id="expLog">대기 중…</div>
@@ -301,7 +304,11 @@ async function runExport() {
     const mb = (result.blob.size / 1024 / 1024).toFixed(1);
     log(`완료: ${filename} (${mb}MB) · ${result.codecInfo}`);
     setProgress(1, '완료');
-    emit('toast', { msg: `MP4 내보내기 완료 (${mb}MB) — 다운로드를 확인하세요.`, type: 'ok' });
+    if (result.warnings && result.warnings.length) {
+      emit('toast', { msg: `MP4는 저장됐습니다. 다만 ${result.warnings[0]}`, type: 'err' });
+    } else {
+      emit('toast', { msg: `MP4 내보내기 완료 (${mb}MB) — 다운로드를 확인하세요.`, type: 'ok' });
+    }
     setTimeout(hideProgress, 1600);
   } catch (e) {
     console.error(e);

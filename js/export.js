@@ -193,6 +193,18 @@ async function exportWithWebCodecs({ width, height, fps, bitrate, support, onPro
   return { blob, ext: 'mp4', codecInfo: `${support.video.label} + ${support.audio.label}` };
 }
 
+/**
+ * 내보내는 동안 화면이 꺼지지 않게 잠급니다.
+ *  화면이 꺼지거나 탭이 숨겨지면 브라우저가 rAF와 오디오를 멈춰서, 그 구간이
+ *  '정지 화면 + 무음'으로 그대로 녹화됩니다(앞부분 1초 남짓이 멈추던 원인).
+ */
+async function requestScreenWakeLock() {
+  try {
+    if (navigator.wakeLock && navigator.wakeLock.request) return await navigator.wakeLock.request('screen');
+  } catch (e) { /* 미지원이거나 거부됨 — 아래 안내 문구로 대신합니다 */ }
+  return null;
+}
+
 /** MediaRecorder 실시간 녹화 경로 — WebCodecs 미지원 환경용. */
 async function exportWithRecorder({ width, height, fps, bitrate, onProgress, onLog }) {
   const duration = totalDuration();
@@ -201,6 +213,7 @@ async function exportWithRecorder({ width, height, fps, bitrate, onProgress, onL
 
   const mix = await buildMix(duration);
   onLog('오디오 믹스 완료 — 실시간으로 녹화합니다.');
+  if (document.hidden) onLog('지금 이 화면이 가려져 있습니다 — 내보내는 동안 이 화면을 켜 두세요.');
 
   const ac = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 48000 });
   await ac.resume();
@@ -230,17 +243,64 @@ async function exportWithRecorder({ width, height, fps, bitrate, onProgress, onL
   rec.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
   const stopped = new Promise((res) => { rec.onstop = res; });
 
-  // 첫 프레임 준비
+  // ① 첫 프레임 워밍업 — 첫 컷 사진·영상을 미리 디코딩·시킹해 둡니다.
+  //    이걸 건너뛰면 녹화 시작 직후 0.3~1.5초가 '정지 화면 + 무음'으로 찍혔습니다.
   await drawExportFrame(ctx, 0);
+  await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  await drawExportFrame(ctx, 0);
+
+  // ② 화면 꺼짐 잠금 (위 requestScreenWakeLock 설명)
+  let wake = await requestScreenWakeLock();
+  if (!wake) onLog('화면 꺼짐 잠금을 지원하지 않는 브라우저입니다 — 내보내는 동안 화면을 켜 두세요(다른 앱으로 이동하지 마세요).');
+
+  const lead = 0.08;                 // 녹화기·오디오를 같은 순간에 붙이기 위한 최소 프리롤(사람이 못 느끼는 길이)
+  let t0 = performance.now() + lead * 1000;
+  let pausedAt = 0;
+  let hideCount = 0;
+  let stallCount = 0;
+  let lastTick = performance.now();
+
+  const onVisibility = () => {
+    if (document.hidden) {
+      // 숨겨지는 순간: 녹화와 오디오를 함께 멈춥니다(멈춘 구간은 파일에 안 들어갑니다).
+      hideCount++;
+      pausedAt = performance.now();
+      try { if (rec.state === 'recording') rec.pause(); } catch (e) {}
+      try { ac.suspend(); } catch (e) {}
+      onLog('화면이 가려져 녹화를 잠시 멈춥니다 — 돌아오면 이어서 녹화합니다.');
+    } else if (pausedAt) {
+      // 돌아오는 순간: 멈춰 있던 시간만큼 시계를 밀어 오디오와 계속 맞춥니다.
+      const gap = performance.now() - pausedAt;
+      pausedAt = 0;
+      t0 += gap;
+      lastTick = performance.now();
+      try { ac.resume(); } catch (e) {}
+      try { if (rec.state === 'paused') rec.resume(); } catch (e) {}
+      requestScreenWakeLock().then((w) => { if (w) wake = w; });
+      onLog(`이어서 녹화합니다 (${(gap / 1000).toFixed(1)}초 쉼).`);
+    }
+  };
+  document.addEventListener('visibilitychange', onVisibility);
+
+  const anchor = ac.currentTime;
   rec.start(200);
-  const startAt = ac.currentTime + 0.25;
-  src.start(startAt);
+  src.start(anchor + lead);
+  onLog(`녹화 시작 — ${duration.toFixed(1)}초`);
 
   await new Promise((resolve) => {
     const tick = () => {
-      const t = ac.currentTime - startAt;
+      const now = performance.now();
+      if (pausedAt) { lastTick = now; requestAnimationFrame(tick); return; }
+      const gapMs = now - lastTick;
+      lastTick = now;
+      // 0.35초 넘게 프레임을 못 그렸다면 그 구간은 정지 화면으로 녹화됩니다 — 세어 두고 마지막에 알립니다.
+      if (gapMs > 350) {
+        stallCount++;
+        onLog(`⚠ ${(gapMs / 1000).toFixed(1)}초 동안 화면이 멈췄습니다 — 이 구간은 정지 화면이 됩니다.`);
+      }
+      const t = (now - t0) / 1000;
       if (t >= duration) { resolve(); return; }
-      if (t >= -0.05) {
+      if (t >= -lead) {
         const tt = clamp(t, 0, duration);
         // 비디오 엘리먼트 실시간 동기화
         const loc = locate(tt);
@@ -261,6 +321,8 @@ async function exportWithRecorder({ width, height, fps, bitrate, onProgress, onL
     requestAnimationFrame(tick);
   });
 
+  document.removeEventListener('visibilitychange', onVisibility);
+  try { wake && wake.release && wake.release(); } catch (e) {}
   try { src.stop(); } catch (e) {}
   rec.stop();
   await stopped;
@@ -270,7 +332,11 @@ async function exportWithRecorder({ width, height, fps, bitrate, onProgress, onL
   const ext = mime.includes('mp4') ? 'mp4' : 'webm';
   const blob = new Blob(chunks, { type: mime.split(';')[0] || 'video/webm' });
   onLog(`녹화 완료 (${(blob.size / 1024 / 1024).toFixed(1)}MB)`);
-  return { blob, ext, codecInfo: mime || 'MediaRecorder 기본값' };
+  const warnings = [];
+  if (stallCount) warnings.push(`녹화 중 화면이 ${stallCount}번 멈췄습니다 — 그 구간이 정지 화면이면 화면을 켜 둔 채로 한 번 더 내보내 주세요.`);
+  if (hideCount) warnings.push(`내보내는 동안 화면이 ${hideCount}번 가려졌습니다 — 멈춘 구간은 빼고 녹화했지만, 처음부터 끝까지 이 화면을 켜 두면 가장 깨끗합니다.`);
+  warnings.forEach((w) => onLog(`⚠ ${w}`));
+  return { blob, ext, codecInfo: mime || 'MediaRecorder 기본값', warnings };
 }
 
 /** 내보내기 진입점 */
