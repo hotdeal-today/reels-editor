@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>다운로드 센터</title>
+<style>
+  body { font-family: -apple-system, BlinkMacSystemFont, sans-serif; background: #fdf8f4; color: #221d1a; margin: 0; padding: 24px 16px; }
+  .box { max-width: 460px; margin: 0 auto; background: #fff; border: 1px solid #efe3d8; border-radius: 18px; padding: 22px; }
+  h1 { font-size: 20px; margin: 0 0 8px; }
+  p { font-size: 13.5px; color: #6d6159; margin: 0 0 18px; line-height: 1.5; }
+  .btn { display: block; text-align: center; text-decoration: none; font-weight: 700; font-size: 15px; padding: 14px 16px; border-radius: 12px; margin-bottom: 12px; }
+  .btn-video { background: #e05638; color: #fff; }
+  .btn-zip { background: #221d1a; color: #fff; }
+  .note { font-size: 12px; color: #8c7f77; margin-top: 8px; }
+</style>
+</head>
+<body>
+<div class="box">
+  <h1>📥 파일 다운로드</h1>
+  <p>아래 버튼을 누르면 바로 기기 다운로드 폴더에 저장됩니다.</p>
+  <a class="btn btn-video" id="vBtn" href="videos/2026-12-12_mealkit4.mp4" download="2026-12-12_밀키트4종_릴스.mp4">🎬 오늘 밀키트 릴스 영상 받기 (MP4)</a>
+  <a class="btn btn-zip" href="files/oneclick_automation_studio_win.zip" download="oneclick_automation_studio_win.zip">📦 원클릭 스튜디오 설치파일 받기 (ZIP)</a>
+  <p class="note">안드로이드에서 영상이 재생 화면으로 열리면 우측 상단 ⋮ → 다운로드(또는 길게 눌러 저장)를 눌러주세요.</p>
+</div>
+<script>
+const p = new URLSearchParams(location.search);
+const v = p.get("v");
+if (v && /^[a-zA-Z0-9_.-]+\.mp4$/.test(v)) {
+  const b = document.getElementById("vBtn");
+  b.href = "videos/" + v;
+  b.download = v;
+}
+</script>
+</body>
+</html>
