@@ -14,6 +14,7 @@ import { initPlayer, togglePlay, play, pause, seek, requestRender, resizeCanvas,
 import { hitTestText, mosaicHitInfo, mosaicRect, setMosaicDragging, frameStats, resetFrameStats, clearClipStills } from './render.js';
 import { buildMix } from './audio.js';
 import { autoSplitLongClips, planCuts, detectSceneTimes, longClipCount } from './autocut.js';
+import { analyzeProjectScenes, applySceneCut, repick, toggleCut, swapPick, sceneSummary, dedupeCuts, planBoundaries, splitAsset } from './scenecut.js';
 import { cleanNarrationTrack, syncNarrationToSegments, narrationReport, buildNarration, adoptNarrationVoice, syncReport, tightSegments, fitNarrationToSegments } from './narration.js';
 import { splitAtPlayhead } from './splitter.js';
 import { generateShoppingPlan, buildOfflinePlan, applyPlanToProject, planToText, planSummaryOf, fitCaption } from './shopplan.js';
@@ -70,6 +71,8 @@ async function boot() {
     // 검은 프레임 제로 검사용 — 재생 한 번에 '영상 없이 그린 프레임'이 몇 번인지 셈니다(0이어야 정상).
     frames: { stats: frameStats, reset: resetFrameStats },
     autoCut: { split: autoSplitLongClips, plan: planCuts, scenes: detectSceneTimes, long: longClipCount },
+    // 여러 영상 짜집기(v23) — 검증·자동화용
+    scene: { analyze: analyzeProjectScenes, apply: applySceneCut, pick: repick, toggle: toggleCut, swap: swapPick, summary: sceneSummary, dedupe: dedupeCuts, plan: planBoundaries, split: splitAsset },
     narration: {
       report: narrationReport, sync: syncNarrationToSegments, clean: cleanNarrationTrack, build: buildNarration,
       // 음성 길이에 맞춰 자막·컷을 늘리기(리플) — 정상 동작이면 verify().maxDiff 0

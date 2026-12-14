@@ -15,6 +15,7 @@ import { toChineseKeyword, similarLinks } from '../similar.js';
 import { splitAtPlayhead } from '../splitter.js';
 import { moveClipOrder, moveClipTo } from '../ripple.js';
 import { autoSplitLongClips, longClipCount, AUTO_CUT } from '../autocut.js';
+import { analyzeProjectScenes, applySceneCut, repick, toggleCut, swapPick, sceneSummary, STORY_BEATS } from '../scenecut.js';
 import {
   MOTIONS, MOTION_SHORT, TRANSITIONS, GRADES, TEXT_ANIMS,
   autoAssignMotions, transitionDur, textAnimOf,
@@ -49,6 +50,37 @@ export function initClipsPanel(el) {
     </div>
     <input id="clipPicker" type="file" accept="image/*,video/*" multiple hidden>
     <input id="clipReplacePicker" type="file" accept="image/*,video/*" hidden>
+
+    <div class="sec" style="margin-top:14px">
+      <div class="sec-head">🎬 여러 영상 짜집기 <span class="count">AI 장면 분할 · 중복 없이 선택</span><span class="grow"></span>
+        <button class="btn tiny ghost" id="scTgl" type="button">접기</button>
+      </div>
+      <div class="card scene-card" id="scCard">
+        <div class="sec-note" style="margin:0 0 7px">
+          영상을 <b>여러 개</b> 올린 뒤 <b>①</b>을 누르면, 각 영상을 장면(1.5~3.4초)으로 쪼개
+          <b>제품·고민에 맞는 컷만 중복 없이</b> 골라 <b>목표 초수</b>대로 타임라인에 담고 컷마다 대사를 넣습니다.
+          제품명·메모는 아래 <b>🧾 제품 정보</b> 칸을 그대로 씁니다(비어 있으면 올린 장면만으로 고릅니다).
+          <b>①을 누르면 지금 타임라인이 고른 장면으로 새로 채워집니다</b>(원본 파일은 프로젝트에 그대로 남습니다).
+        </div>
+        <div class="sc-brief" id="scBrief"></div>
+        <div class="seg-btns" id="scTargets">
+          <button type="button" data-sct="15">15초</button>
+          <button type="button" data-sct="20">20초</button>
+          <button type="button" data-sct="25">25초</button>
+          <button type="button" data-sct="30">30초</button>
+        </div>
+        <div class="row" style="gap:6px;margin-top:6px">
+          <button class="btn primary grow" id="scAnalyze" type="button">① 장면 쪼개서 분석</button>
+        </div>
+        <div class="row" style="gap:6px;margin-top:6px">
+          <button class="btn grow" id="scApply" type="button" disabled>② 고른 컷으로 다시 담기</button>
+        </div>
+        <label class="switch" style="margin-top:7px"><input type="checkbox" id="scTts" checked> 담을 때 나레이션(TTS)까지 자막과 1:1로</label>
+        <div class="ai-status hidden" id="scStatus"></div>
+        <div class="sc-summary hidden" id="scSummary"></div>
+        <div class="scene-groups" id="scCards"></div>
+      </div>
+    </div>
 
     <div class="sec" style="margin-top:14px">
       <div class="sec-head">🔎 비슷한 영상 찾기 <span class="count">상품명 → 중국어 → 4개 플랫폼</span></div>
@@ -186,6 +218,7 @@ export function initClipsPanel(el) {
   $('#dropZone', pane).addEventListener('click', () => picker.click());
   $('#clipAddBtn', pane).addEventListener('click', () => picker.click());
   $('#clipSplitBtn', pane).addEventListener('click', () => runClipSplit());
+  bindSceneCut();
   bindSimilarPanel();
   picker.addEventListener('change', async () => {
     const files = Array.from(picker.files || []);
@@ -1937,7 +1970,7 @@ async function makeProductCaptions() {
   }
 }
 
-export function refreshClips() { renderList(); renderDetail(); renderMosaic(); renderFx(); renderSceneTable(); syncProductForm(); syncSimilarForm(); syncFitTargetUI(); }
+export function refreshClips() { renderList(); renderDetail(); renderMosaic(); renderFx(); renderSceneTable(); syncProductForm(); syncSimilarForm(); syncFitTargetUI(); renderSceneCut(); }
 export function setSelectedClip(i) {
   state.sel.clip = i;
   renderList(); renderDetail(); renderMosaic(); renderFx(); renderSceneTable();
@@ -1958,5 +1991,235 @@ export function syncMosaicControls(values = {}) {
     if (input) input.value = String(v);
     const label = box.querySelector(`[data-moval="${key}"]`);
     if (label) label.textContent = `${v}%`;
+  }
+}
+
+// ── 여러 영상 짜집기 — AI 장면 분할·중복 제거·목표 초수 선택 (v23) ─────────
+//  예나님 지시(2026-12-14): "여러 개를 연달아 붙이지 말고, 영상을 분할로 선택해서 필요한 내용만,
+//  중복되지 않게. 제품이 뭔지·사람들 고민이 뭔지 먼저 보고 그걸 해결하는 내용으로 자막까지."
+let scRunning = false;
+let scSig = '';
+
+function scEl(id) { return pane ? $(`#${id}`, pane) : null; }
+
+function scStatus(msg, type = '') {
+  const el = scEl('scStatus');
+  if (!el) return;
+  if (!msg) { el.classList.add('hidden'); el.textContent = ''; return; }
+  el.classList.remove('hidden');
+  el.className = `ai-status ${type}`.trim();
+  el.textContent = msg;
+}
+
+function scBusy(on, label) {
+  const a = scEl('scAnalyze');
+  const b = scEl('scApply');
+  if (a) { a.disabled = on; a.textContent = on ? (label || '분석 중…') : '① 장면 쪼개서 분석'; }
+  if (b && on) b.disabled = true;
+  if (!on && b) b.disabled = !(state.project.sceneCut && (state.project.sceneCut.picks || []).length);
+}
+
+function bindSceneCut() {
+  const card = scEl('scCard');
+  if (!card) return;
+  $('#scAnalyze', pane).addEventListener('click', () => runSceneAnalyze());
+  $('#scApply', pane).addEventListener('click', () => runSceneApply());
+  $('#scTgl', pane).addEventListener('click', () => {
+    const hidden = card.classList.toggle('collapsed');
+    $('#scTgl', pane).textContent = hidden ? '펼치기' : '접기';
+  });
+  $('#scTargets', pane).addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-sct]');
+    if (!btn) return;
+    const sec = Number(btn.dataset.sct);
+    setFitTarget(sec);
+    syncFitTargetUI();
+    if (state.project.sceneCut) {
+      repick({ target: sec });
+      scStatus(`목표를 ${sec}초로 바꿔 다시 골랐습니다. [② 고른 컷으로 다시 담기]를 누르면 타임라인에 반영됩니다.`, 'warn');
+    }
+    renderSceneCut(true);
+  });
+  const host = scEl('scCards');
+  host.addEventListener('click', async (e) => {
+    if (scRunning) return;
+    const swap = e.target.closest('[data-swap]');
+    const cardEl = e.target.closest('[data-cut]');
+    if (!cardEl) return;
+    const sc = state.project.sceneCut;
+    if (!sc) return;
+    if (swap) {
+      e.stopPropagation();
+      const idx = (sc.picks || []).findIndex((p) => p.cutId === cardEl.dataset.cut);
+      if (idx < 0) return;
+      const before = sc.picks[idx].label;
+      swapPick(idx);
+      const after = sc.picks[idx] && sc.picks[idx].label;
+      scStatus(`장면을 바꿨습니다${after ? ` — ${after}` : ''}${before ? ` (이전: ${before})` : ''}. [②]를 누르면 타임라인에 반영됩니다.`, 'warn');
+      renderSceneCut(true);
+      return;
+    }
+    const id = cardEl.dataset.cut;
+    const s = toggleCut(id);
+    if (s) {
+      scStatus(`컷을 ${sc.videos.some((v) => (v.cuts || []).some((c) => c.id === id && c.manual === 'out')) ? '뺐습니다' : '넣었습니다'} — 지금 ${s.picks}컷 ${s.seconds}초. [②]를 누르면 타임라인에 반영됩니다.`, 'warn');
+      renderSceneCut(true);
+    }
+  });
+}
+
+function scChips(label, list, cls = '') {
+  if (!list || !list.length) return '';
+  return `<div class="sc-chiprow ${cls}"><b>${escapeHtml(label)}</b>${list.map((x) => `<span>${escapeHtml(x)}</span>`).join('')}</div>`;
+}
+
+/** 장면 카드·요약을 그립니다. force=false면 바뀐 게 없을 때 그리지 않습니다(타이핑 중 깜빡임 방지). */
+function renderSceneCut(force = false) {
+  const host = scEl('scCards');
+  if (!host) return;
+  const sc = state.project.sceneCut;
+  const briefEl = scEl('scBrief');
+  const sumEl = scEl('scSummary');
+  const applyBtn = scEl('scApply');
+  if (!sc) {
+    host.innerHTML = '';
+    if (briefEl) briefEl.innerHTML = '';
+    if (sumEl) sumEl.classList.add('hidden');
+    if (applyBtn) applyBtn.disabled = true;
+    scSig = '';
+    return;
+  }
+  const picks = sc.picks || [];
+  const all = sc.videos.flatMap((v) => v.cuts || []);
+  const sig = [sc.createdAt, sc.target, picks.map((p) => p.cutId).join(','), all.map((c) => `${c.id}:${c.manual || ''}:${c.label}`).join('|')].join('#');
+  if (applyBtn) applyBtn.disabled = !picks.length;
+  if (!force && sig === scSig) return;
+  scSig = sig;
+
+  if (briefEl) {
+    const b = sc.brief || {};
+    const pains = b.pains || [];
+    const solves = b.solves || [];
+    briefEl.innerHTML = `
+      <div class="sc-brief-head"><b>${escapeHtml(b.name || state.project.product.name || '제품')}</b><span>${escapeHtml(b.oneLine || '')}</span></div>
+      ${scChips('고민', pains)}
+      ${scChips('해결', solves)}
+      ${pains.length || solves.length ? '' : '<div class="sc-chiprow empty"><b>고민·해결</b><span>제품 정보의 메모에 고민·특장점을 적으면 그 문장으로 후킹을 만듭니다</span></div>'}
+    `;
+  }
+
+  const pickedOrder = new Map();
+  picks.forEach((p, i) => pickedOrder.set(p.cutId, i + 1));
+  const usedByBeat = {};
+  picks.forEach((p) => { usedByBeat[p.beat] = (usedByBeat[p.beat] || 0) + 1; });
+
+  host.innerHTML = sc.videos.map((v, vi) => {
+    const cuts = v.cuts || [];
+    const used = cuts.filter((c) => pickedOrder.has(c.id)).length;
+    return `
+      <div class="sc-video">
+        <div class="sc-video-head">
+          <b>영상 ${vi + 1}</b>
+          <span>${escapeHtml(v.name || '')}</span>
+          <em>${Number(v.dur || 0).toFixed(1)}초 · ${cuts.length}컷 · ${used}컷 선택</em>
+        </div>
+        <div class="sc-grid">
+          ${cuts.map((c) => {
+            const ord = pickedOrder.get(c.id);
+            const dup = !!c.dupOf;
+            return `
+              <div class="sc-cut${ord ? ' on' : ''}${dup ? ' dup' : ''}${c.manual === 'out' ? ' off' : ''}" data-cut="${c.id}" role="button" tabindex="0"
+                   title="${escapeHtml(`${c.a.toFixed(1)}~${c.b.toFixed(1)}초 · ${c.label || '장면'}${dup ? ' · 중복 장면' : ''}`)}">
+                <span class="sc-thumb">
+                  ${c.thumb ? `<img src="${c.thumb}" alt="" loading="lazy">` : '<i class="sc-nothumb">?</i>'}
+                  ${ord ? `<i class="sc-ord">${ord}</i>` : ''}
+                  ${ord ? `<span class="sc-swap" data-swap="1" title="같은 단계의 다른 장면으로">↺</span>` : ''}
+                </span>
+                <span class="sc-met">
+                  <b>${escapeHtml(c.label || (c.ai ? '장면' : '장면 (AI 이름표 없음)'))}</b>
+                  <em>${c.a.toFixed(1)}–${c.b.toFixed(1)}초${c.tags && c.tags.length ? ` · ${escapeHtml(c.tags.slice(0, 2).join('·'))}` : ''}</em>
+                </span>
+                ${dup ? '<span class="sc-badge">중복 제외</span>' : ''}
+                ${c.manual === 'out' ? '<span class="sc-badge off">뺌</span>' : ''}
+              </div>`;
+          }).join('')}
+        </div>
+      </div>`;
+  }).join('');
+
+  if (sumEl) {
+    const seconds = Math.round(picks.reduce((a, p) => a + p.dur, 0) * 10) / 10;
+    const dup = Number(sc.dup) || all.filter((c) => c.dupOf).length;
+    const labeled = Number(sc.labeled) || all.filter((c) => c.ai).length;
+    const beatLine = STORY_BEATS
+      .map((b) => `${b.short || b.label} ${usedByBeat[b.key] || 0}`)
+      .join(' · ');
+    sumEl.classList.remove('hidden');
+    sumEl.innerHTML = `
+      <div><b>목표 ${sc.target}초</b> · 고른 컷 <b>${picks.length}개</b> · 합계 <b>${seconds}초</b></div>
+      <div class="sc-beats">${escapeHtml(beatLine)}</div>
+      <div class="sc-note">${all.length}컷 중 중복 ${dup}컷 제외${labeled ? ` · AI가 직접 본 장면 ${labeled}컷` : ' · Gemini 키를 넣으면 장면을 직접 보고 고릅니다'}${sc.applied ? ' · 지금 타임라인에 담김' : ''}</div>
+      <div class="sc-note">카드를 누르면 컷을 빼고, ↺로 같은 단계의 다른 장면과 바꿉니다. 바꾼 뒤 <b>② 고른 컷으로 다시 담기</b>를 누르면 자막까지 새로 들어갑니다.</div>
+    `;
+  }
+}
+
+async function runSceneAnalyze() {
+  if (scRunning) return;
+  const p = state.project;
+  if (!p.clips.length) { scStatus('영상을 먼저 올려 주세요. 여러 개를 올리면 장면을 골라 짜집기합니다.', 'err'); return; }
+  if (!p.clips.some((c) => c.kind === 'video')) { scStatus('이 기능은 영상용입니다. 영상을 올려 주세요(사진은 지금처럼 컷으로 들어갑니다).', 'err'); return; }
+  saveProductForm();
+  scRunning = true;
+  scBusy(true, '① 장면 쪼개는 중…');
+  scStatus('제품·고민을 보고 영상 장면을 쪼개는 중…', 'warn');
+  try {
+    const r = await analyzeProjectScenes({ target: fitTargetNow(), onProgress: (m) => scStatus(m, 'warn') });
+    scStatus(
+      `${r.videos}개 영상 → ${r.cuts}컷으로 쪼갬 · 중복 ${r.dup}컷 제외`
+      + `${r.labeled ? ` · AI가 직접 본 장면 ${r.labeled}컷` : ' · Gemini 키가 없어 화면 지문으로만 골랐습니다'}`
+      + ` · 목표 ${r.target}초에 ${r.picks.length}컷(${r.seconds}초) 선택`,
+      'ok',
+    );
+    syncFitTargetUI();
+    renderSceneCut(true);
+    scBusy(false);
+    await runSceneApply();
+  } catch (e) {
+    scStatus(e.message || '장면을 분석하지 못했습니다.', 'err');
+  } finally {
+    scRunning = false;
+    scBusy(false);
+  }
+}
+
+async function runSceneApply() {
+  const p = state.project;
+  const sc = p.sceneCut;
+  if (!sc || !(sc.picks || []).length) {
+    scStatus('먼저 ① 장면 쪼개서 분석을 눌러 주세요.', 'err');
+    return;
+  }
+  const wasRunning = scRunning;
+  scRunning = true;
+  scBusy(true, '담는 중…');
+  try {
+    const tts = scEl('scTts');
+    const withTts = !(tts && !tts.checked);
+    const r = await applySceneCut({ withTts, onStatus: (m) => scStatus(m, 'warn') });
+    scStatus(
+      `타임라인에 ${r.clips}컷 · ${r.seconds}초(목표 ${r.target}초) · 자막 ${r.captions}개(1:1) · `
+      + `${r.via === 'gemini' ? 'Gemini가 장면 보고 쓴 대사' : '메모 기준 대사'}${r.ttsNote ? ` · ${r.ttsNote}` : ''}`,
+      'ok',
+    );
+    emit('project', { panels: ['clips', 'text', 'audio'], select: true });
+    renderSceneCut(true);
+    seek(0);
+    emit('toast', { msg: `${r.clips}컷 ${r.seconds}초로 담았습니다 — 자막 ${r.captions}개`, type: 'ok' });
+  } catch (e) {
+    scStatus(e.message || '타임라인에 담지 못했습니다.', 'err');
+  } finally {
+    scRunning = wasRunning ? true : false;
+    scBusy(false);
   }
 }

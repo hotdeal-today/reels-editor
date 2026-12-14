@@ -119,6 +119,8 @@ export function defaultProject() {
     ad: JSON.parse(JSON.stringify(AD_DEFAULT)),
     // 제품 정보(자막 생성 재료) — 앱을 닫았다 열어도 남습니다.
     product: { name: '', url: '', notes: '' },
+    // 여러 영상 짜집기(AI 장면 분할·선택) 결과 — 1번 탭 카드·고른 컷을 그대로 기억합니다. (v23)
+    sceneCut: null,
     // 비슷한 영상 찾기 — 상품명과 중국어 검색어를 그대로 기억합니다.
     similar: { ko: '', zh: '' },
     // 전체 자막 위치 같이 움직이기 (기본 ON) — 자막 하나를 옮기면 모든 구간이 같은 X/Y 로 정렬됩니다.
@@ -403,6 +405,7 @@ export async function loadProject() {
       ad: { ...d.ad, ...(p.ad || {}), bg: { ...d.ad.bg, ...((p.ad && p.ad.bg) || {}) } },
       fitTarget: Number(p.fitTarget) > 0 ? Number(p.fitTarget) : d.fitTarget,
       product: { ...d.product, ...(p.product || {}) },
+      sceneCut: p.sceneCut && typeof p.sceneCut === 'object' ? p.sceneCut : null,
       similar: { ...d.similar, ...(p.similar || {}) },
       audio: { narration: null, bgm: null, sfx: [], customSfx: [], voice: [], origOn: false, ...(p.audio || {}) },
       export: { ...d.export, ...(p.export || {}) },
