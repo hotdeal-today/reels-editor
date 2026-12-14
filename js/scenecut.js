@@ -24,8 +24,8 @@ import { seekVideo, waitVideoReady } from './media.js';
 import { loadAiSettings, apiMessage, API_BASE } from './gemini.js';
 import { uid, clamp, round } from './util.js';
 import {
-  splitNotes, collectProductFacts, buildLocalProductLines, buildHookTitle, tidyTitle,
-  parseProductPlan, fetchSiteText,
+  splitNotes, collectProductFacts, buildHookTitle, tidyTitle,
+  parseProductPlan, fetchSiteText, politeLines,
 } from './productcopy.js';
 import { applyCaptions } from './productreel.js';
 import { autoAssignMotions } from './fx.js';
@@ -878,7 +878,7 @@ async function writeScript({ brief, picks, name, notes, settings, onStatus }) {
       const filled = plan.lines.filter(Boolean);
       if (filled.length >= Math.min(n, 3)) {
         if (filled.length < n) {
-          const local = buildLocalProductLines({ name, notes, siteText: '', cuts: n });
+          const local = localSceneLines({ picks, name, notes });
           for (let i = 0; i < n; i++) if (!plan.lines[i]) plan.lines[i] = local[i] || local[local.length - 1] || '';
         }
         return {
@@ -893,11 +893,68 @@ async function writeScript({ brief, picks, name, notes, settings, onStatus }) {
     }
   }
   return {
-    lines: buildLocalProductLines({ name, notes, siteText: '', cuts: n }),
+    lines: localSceneLines({ picks, name, notes }),
     title: buildHookTitle({ name, notes, cuts: n }),
     badge: '',
     via: 'local',
   };
+}
+
+// 단계별 기본 대사 — 키가 없을 때 '사진·하나씩 보여드릴게요' 같은 어색한 말 대신 쓸 문장.
+const STAGE_LINES = {
+  hook: ['이거 하나면 끝나요', '아직도 이렇게 하세요?', '이건 미리 보세요'],
+  pain: ['매일 겪는 불편이에요', '이거 은근 번거롭죠', '한 번은 겪어보셨죠'],
+  solve: ['방법은 생각보다 간단해요', '한 번만 써 보세요', '쓰는 법도 어렵지 않아요'],
+  demo: ['직접 써 보면 알아요', '손으로 해 보니 쉬워요', '영상으로 보면 더 쉬워요'],
+  proof: ['결과가 바로 보여요', '쓸수록 편해져요', '마무리도 깔끔해요'],
+  cta: ['자세한 내용은 본문에 있어요', '필요할 때 저장해두세요', '궁금하면 댓글로 물어보세요'],
+};
+const SCENE_FILLERS = ['이어서 보여드릴게요', '다음 장면도 좋아요', '한 번 더 볼게요', '이 부분도 봐 주세요'];
+
+/** 키가 없을 때: 메모의 사실 문장을 먼저 쓰고, 모자란 칸은 단계별 문장으로 채웁니다(중복 없이). */
+function localSceneLines({ picks, name, notes }) {
+  const facts = collectProductFacts({ name, notes: Array.isArray(notes) ? notes : [], siteText: '' });
+  const pool = [];
+  const pushUnique = (v) => {
+    const s = String(v == null ? '' : v).replace(/\s+/g, ' ').trim();
+    if (!s) return;
+    if (pool.some((x) => x.replace(/\s/g, '').slice(0, 10) === s.replace(/\s/g, '').slice(0, 10))) return;
+    pool.push(s);
+  };
+  (facts.pains || []).forEach(pushUnique);
+  (facts.features || []).forEach(pushUnique);
+  (facts.numbers || []).forEach(pushUnique);
+  (facts.cons || []).forEach(pushUnique);
+
+  const used = new Set();
+  const out = [];
+  const takeStage = (key, skipFirst) => {
+    const list = STAGE_LINES[key] || STAGE_LINES.solve;
+    const cands = skipFirst ? list.slice(1) : list;
+    const hit = cands.find((x) => !used.has(x)) || list.find((x) => !used.has(x));
+    if (hit) used.add(hit);
+    return hit || '';
+  };
+  picks.forEach((p, i) => {
+    if (i === picks.length - 1) { out.push(takeStage('cta') || '필요할 때 저장해두세요'); return; }
+    if (i === 0) {
+      const fact = pool.shift();
+      const line = fact || takeStage('hook');
+      if (line) used.add(line);
+      out.push(line || '');
+      return;
+    }
+    const fact = pool.shift();
+    const line = fact || takeStage(p.beat || 'demo');
+    if (line) used.add(line);
+    out.push(line || '');
+  });
+  // 빈 칸은 영상용 연결 문장으로 채웁니다(빈 자막이 남지 않게).
+  for (let i = 0; i < out.length; i++) {
+    if (!out[i]) out[i] = SCENE_FILLERS.find((x) => !used.has(x)) || '이어서 보여드릴게요';
+    used.add(out[i]);
+  }
+  return politeLines(out).slice(0, picks.length);
 }
 
 // ── 공개: 분석 한 번에 ──────────────────────────────────
