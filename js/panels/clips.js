@@ -2041,6 +2041,13 @@ function bindSceneCut() {
     renderSceneCut(true);
   });
   const host = scEl('scCards');
+  host.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    const el = e.target.closest('[data-cut]');
+    if (!el) return;
+    e.preventDefault();
+    el.click();
+  });
   host.addEventListener('click', async (e) => {
     if (scRunning) return;
     const swap = e.target.closest('[data-swap]');

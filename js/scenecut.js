@@ -1047,15 +1047,46 @@ export function repick({ target = null } = {}) {
 export function toggleCut(cutId) {
   const sc = state.project && state.project.sceneCut;
   if (!sc) return null;
-  const cut = flattenCuts(sc).find((c) => c.id === cutId);
+  const all = flattenCuts(sc);
+  const cut = all.find((c) => c.id === cutId);
   if (!cut) return null;
-  cut.manual = cut.manual === 'out' ? '' : 'out';
-  // 실제 컷 객체에도 반영(flatten 은 사본)
-  for (const v of sc.videos) {
-    const c = (v.cuts || []).find((x) => x.id === cutId);
-    if (c) c.manual = cut.manual;
+  const raw = (sc.videos || []).flatMap((v) => v.cuts || []).find((c) => c.id === cutId) || null;
+  const picked = (sc.picks || []).some((p) => p.cutId === cutId);
+
+  if (picked) {
+    // 담긴 컷을 뺍니다 → 다시 고를 때 또 들어오지 않게 '뺌'으로 기억하고, 목표 초수는 다른 컷으로 채웁니다.
+    if (raw) raw.manual = 'out';
+    sc.picks = (sc.picks || []).filter((p) => p.cutId !== cutId);
+    sc.picks = pickCuts({ cuts: flattenCuts(sc), brief: sc.brief, target: sc.target });
+  } else {
+    // 안 담긴 컷을 직접 담습니다 → 중복으로 빠졌던 컷도 사용자가 고르면 씁니다.
+    if (raw) {
+      raw.manual = 'in';
+      raw.dupOf = '';
+    }
+    const beat = STORY_BEATS
+      .map((b) => ({ key: b.key, score: beatAffinity(cut, b.key, 0.6) }))
+      .sort((a, b) => b.score - a.score)[0];
+    const beatKey = beat ? beat.key : 'demo';
+    const beatLabel = (STORY_BEATS.find((b) => b.key === beatKey) || {}).label || '';
+    const dur = Math.min(cut.dur, 3.2);
+    const picks = (sc.picks || []).slice();
+    const ctaIdx = picks.findIndex((p) => p.beat === 'cta');
+    picks.splice(ctaIdx >= 0 ? ctaIdx : picks.length, 0, {
+      cutId: cut.id,
+      assetId: cut.videoId,
+      beat: beatKey,
+      beatLabel,
+      label: cut.label || '',
+      from: r3(cut.a + 0.04),
+      to: r3(cut.a + 0.04 + dur),
+      dur: r3(dur),
+      full: cut.dur,
+    });
+    sc.picks = fitPicksToTarget(picks, flattenCuts(sc), sc.target);
   }
-  return repick({ target: sc.target });
+  persist();
+  return sceneSummary();
 }
 
 /** 고른 컷을 같은 단계의 다른 장면으로 바꿉니다. */
@@ -1197,7 +1228,7 @@ export async function applySceneCut({ withTts = true, onStatus = () => {} } = {}
     try {
       const r = await buildNarration({ mode: 'all', onProgress: onStatus });
       ttsNote = r && (r.ok || r.total) ? `나레이션 ${r.ok || r.total}개(1:1)` : '';
-    } catch (e) { ttsNote = `나레이션 실패(${e.message || e})`; }
+    } catch (e) { ttsNote = '나레이션은 3번 음성 탭에서 다시 만들 수 있어요'; }
   } else if (withTts) {
     ttsNote = '나레이션은 5번 AI 세팅의 Gemini 키로 만들 수 있어요';
   }
